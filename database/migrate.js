@@ -217,6 +217,18 @@ async function runSeed() {
     const sql = fs.readFileSync(seedFile, 'utf8');
     await conn.query(sql);
     console.log('Development seed data applied.');
+
+    const lmsSeedPath = path.join(__dirname, '..', 'scripts', 'seedLms.js');
+    if (fs.existsSync(lmsSeedPath)) {
+      const { seedLms } = require(lmsSeedPath);
+      await seedLms();
+    }
+
+    const demoSeedPath = path.join(__dirname, '..', 'scripts', 'seedDemoCollections.js');
+    if (fs.existsSync(demoSeedPath)) {
+      const { seedDemoCollections } = require(demoSeedPath);
+      await seedDemoCollections();
+    }
   } finally {
     await conn.end();
   }

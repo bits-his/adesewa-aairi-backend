@@ -10,6 +10,7 @@
     "db:migrate": "node database/migrate.js up",
     "db:status": "node database/migrate.js status",
     "db:seed": "node database/migrate.js seed",
+    "db:init-lms": "node scripts/initLmsDb.js",
     "db:migrate:mongo": "node scripts/migrateMongoToMysql.js",
     "db:verify": "node scripts/verifyMigration.js",
     "admin:bootstrap": "node scripts/bootstrapAdmin.js",

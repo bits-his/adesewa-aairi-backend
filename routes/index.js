@@ -7,6 +7,7 @@ const paymentRoutes = require('./paymentRoutes');
 const financeRoutes = require('./admin/financeRoutes');
 const contentRoutes = require('./contentRoutes');
 const contentAdminRoutes = require('./admin/contentRoutes');
+const lmsRoutes = require('./lmsRoutes');
 
 const router = express.Router();
 
@@ -18,5 +19,6 @@ router.use('/admin', adminRoutes);
 router.use('/payments', paymentRoutes);
 router.use('/', contentRoutes);
 router.use('/', aairiRoutes);
+router.use('/lms', lmsRoutes);
 
 module.exports = router;
