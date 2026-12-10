@@ -92,7 +92,7 @@ const env = {
     const flutterwaveFlag = envFlag('FLUTTERWAVE_ENABLED');
     const bankFlag = envFlag('BANK_TRANSFER_ENABLED');
     const paymentsFlag = envFlag('PAYMENTS_ENABLED');
-    const flutterwaveEnabled = flutterwave.usable && flutterwaveFlag !== false;
+    const flutterwaveEnabled = flutterwave.usable;
     const bankTransferEnabled = bankFlag !== false;
     return {
       enabled: paymentsFlag === true || flutterwaveEnabled || bankTransferEnabled,
