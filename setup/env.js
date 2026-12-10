@@ -1,7 +1,17 @@
 const dotenv = require('dotenv');
 const path = require('path');
+const { resolveFlutterwaveSecret } = require('../services/payments/flutterwaveKeys');
 
 dotenv.config({ path: path.resolve(__dirname, '../.env') });
+
+function envFlag(name) {
+  const raw = process.env[name];
+  if (raw == null || String(raw).trim() === '') return null;
+  const value = String(raw).trim().toLowerCase();
+  if (['1', 'true', 'yes', 'on'].includes(value)) return true;
+  if (['0', 'false', 'no', 'off'].includes(value)) return false;
+  return null;
+}
 
 function parseDatabaseUrl(raw) {
   if (!raw) return null;
@@ -77,17 +87,27 @@ const env = {
   accessTokenTtl: process.env.JWT_ACCESS_TTL || '15m',
   accessTokenTtlMs: Number(process.env.JWT_ACCESS_TTL_MS) || 15 * 60 * 1000,
   refreshTokenTtlMs: Number(process.env.JWT_REFRESH_TTL_MS) || 7 * 24 * 60 * 60 * 1000,
-  payments: {
-    enabled: String(process.env.PAYMENTS_ENABLED || 'false').toLowerCase() === 'true',
-    flutterwaveEnabled: String(process.env.FLUTTERWAVE_ENABLED || 'false').toLowerCase() === 'true',
-    bankTransferEnabled: String(process.env.BANK_TRANSFER_ENABLED || 'false').toLowerCase() === 'true',
-    flutterwaveSecretKey: process.env.FLUTTERWAVE_SECRET_KEY || '',
-    flutterwaveWebhookSecret: process.env.FLUTTERWAVE_WEBHOOK_SECRET || '',
-    flutterwaveBaseUrl: process.env.FLUTTERWAVE_BASE_URL || 'https://api.flutterwave.com',
-    publicSiteUrl: (process.env.AAIRI_PUBLIC_URL || 'http://localhost:5173').replace(/\/+$/, ''),
-    maxUploadMb: Math.max(1, Number(process.env.PAYMENT_MAX_UPLOAD_MB) || 5),
-    uploadDir: process.env.PAYMENT_UPLOAD_DIR || '',
-  },
+  payments: (() => {
+    const flutterwave = resolveFlutterwaveSecret(process.env);
+    const flutterwaveFlag = envFlag('FLUTTERWAVE_ENABLED');
+    const bankFlag = envFlag('BANK_TRANSFER_ENABLED');
+    const paymentsFlag = envFlag('PAYMENTS_ENABLED');
+    const flutterwaveEnabled = flutterwave.usable && flutterwaveFlag !== false;
+    const bankTransferEnabled = bankFlag !== false;
+    return {
+      enabled: paymentsFlag === true || flutterwaveEnabled || bankTransferEnabled,
+      flutterwaveEnabled,
+      bankTransferEnabled,
+      flutterwaveSecretKey: flutterwave.key,
+      flutterwaveKeyKind: flutterwave.kind,
+      flutterwaveConfigMessage: flutterwave.message,
+      flutterwaveWebhookSecret: String(process.env.FLUTTERWAVE_WEBHOOK_SECRET || '').trim(),
+      flutterwaveBaseUrl: (process.env.FLUTTERWAVE_BASE_URL || 'https://api.flutterwave.com').replace(/\/+$/, ''),
+      publicSiteUrl: (process.env.AAIRI_PUBLIC_URL || 'http://localhost:5173').replace(/\/+$/, ''),
+      maxUploadMb: Math.max(1, Number(process.env.PAYMENT_MAX_UPLOAD_MB) || 5),
+      uploadDir: process.env.PAYMENT_UPLOAD_DIR || '',
+    };
+  })(),
   cms: {
     storageProvider: (process.env.CMS_STORAGE_PROVIDER || 'local').toLowerCase(),
     localDir: process.env.CMS_LOCAL_DIR || path.resolve(__dirname, '../uploads/cms'),

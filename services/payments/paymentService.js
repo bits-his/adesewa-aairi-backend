@@ -17,10 +17,35 @@ function fail(statusCode, code, message) {
   throw err;
 }
 
-function assertPaymentsEnabled() {
-  if (!env.payments.enabled) {
+function hasUsableBankDetails(bank) {
+  return Boolean(bank && String(bank.accountNumber || '').trim() && String(bank.bankName || bank.accountName || '').trim());
+}
+
+async function resolveCollectionMethods() {
+  const bank = await repos.getBankSettings();
+  const bankReady = hasUsableBankDetails(bank);
+  const flutterwaveReady = Boolean(env.payments.flutterwaveEnabled && env.payments.flutterwaveSecretKey);
+  const paymentsEnabled = Boolean(env.payments.enabled || bankReady || flutterwaveReady);
+  return {
+    paymentsEnabled,
+    flutterwave: {
+      enabled: paymentsEnabled && flutterwaveReady,
+      label: 'Pay online (Flutterwave)',
+    },
+    bankTransfer: {
+      enabled: paymentsEnabled && bankReady,
+      label: bank?.label || 'International Bank Transfer (SWIFT)',
+      details: paymentsEnabled && bankReady ? bank : null,
+    },
+  };
+}
+
+async function assertPaymentsEnabled() {
+  const methods = await resolveCollectionMethods();
+  if (!methods.paymentsEnabled) {
     fail(503, 'PAYMENTS_DISABLED', 'Payment collection is not enabled.');
   }
+  return methods;
 }
 
 function uploadRoot() {
@@ -49,19 +74,7 @@ function publicInvoice(invoice, extra = {}) {
 }
 
 async function getMethods() {
-  const bank = await repos.getBankSettings();
-  return {
-    paymentsEnabled: env.payments.enabled,
-    flutterwave: {
-      enabled: env.payments.enabled && env.payments.flutterwaveEnabled,
-      label: 'Pay online (Flutterwave)',
-    },
-    bankTransfer: {
-      enabled: env.payments.enabled && env.payments.bankTransferEnabled,
-      label: bank?.label || 'International Bank Transfer (SWIFT)',
-      details: env.payments.enabled && env.payments.bankTransferEnabled ? bank : null,
-    },
-  };
+  return resolveCollectionMethods();
 }
 
 async function createFee(body, admin) {
@@ -194,15 +207,20 @@ async function loadInvoiceByToken(token) {
 }
 
 async function getInvoiceForToken(token) {
-  assertPaymentsEnabled();
+  const methods = await assertPaymentsEnabled();
   const invoice = await loadInvoiceByToken(token);
-  const methods = await getMethods();
   return { invoice: publicInvoice(invoice), methods };
 }
 
 async function initializeFlutterwave(token) {
-  assertPaymentsEnabled();
-  if (!env.payments.flutterwaveEnabled) fail(503, 'FLUTTERWAVE_DISABLED', 'Flutterwave is not enabled.');
+  const methods = await assertPaymentsEnabled();
+  if (!methods.flutterwave.enabled) {
+    fail(
+      503,
+      env.payments.flutterwaveKeyKind === 'public' ? 'FLUTTERWAVE_PUBLIC_KEY' : 'FLUTTERWAVE_DISABLED',
+      env.payments.flutterwaveConfigMessage || 'Flutterwave is not enabled.'
+    );
+  }
   const invoice = await loadInvoiceByToken(token);
   if (invoice.status === 'paid') fail(409, 'INVOICE_PAID', 'This invoice is already paid.');
   if (invoice.status === 'cancelled') fail(409, 'INVOICE_CANCELLED', 'This invoice is cancelled.');
@@ -284,7 +302,7 @@ async function settleVerifiedAttempt(attempt, verifiedAmount, verifiedCurrency, 
 }
 
 async function verifyFlutterwave({ transactionId, txRef }) {
-  assertPaymentsEnabled();
+  await assertPaymentsEnabled();
   const data = await flutterwaveService.verifyTransaction(transactionId);
   const reference = txRef || data.tx_ref;
   const attempt = await repos.findAttemptByReference(reference);
@@ -326,8 +344,8 @@ async function handleFlutterwaveWebhook(headers, body) {
 }
 
 async function initializeBankTransfer(token) {
-  assertPaymentsEnabled();
-  if (!env.payments.bankTransferEnabled) fail(503, 'BANK_TRANSFER_DISABLED', 'Bank transfer is not enabled.');
+  const methods = await assertPaymentsEnabled();
+  if (!methods.bankTransfer.enabled) fail(503, 'BANK_TRANSFER_DISABLED', 'Bank transfer is not enabled.');
   const invoice = await loadInvoiceByToken(token);
   if (invoice.status === 'paid') fail(409, 'INVOICE_PAID', 'This invoice is already paid.');
   const bank = await repos.getBankSettings();
@@ -350,7 +368,7 @@ async function initializeBankTransfer(token) {
 }
 
 async function submitBankProof(token, fields, file) {
-  assertPaymentsEnabled();
+  await assertPaymentsEnabled();
   const invoice = await loadInvoiceByToken(token);
   const attempt = await repos.findAttemptByReference(fields.reference);
   if (!attempt || attempt.invoice_id !== invoice.id || attempt.method !== 'bank_transfer') {

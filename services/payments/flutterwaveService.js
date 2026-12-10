@@ -1,16 +1,24 @@
 const env = require('../../setup/env');
 
 function assertConfigured() {
+  if (env.payments.flutterwaveKeyKind === 'public') {
+    const err = new Error(env.payments.flutterwaveConfigMessage);
+    err.statusCode = 503;
+    err.code = 'FLUTTERWAVE_PUBLIC_KEY';
+    throw err;
+  }
+  if (!env.payments.flutterwaveSecretKey) {
+    const err = new Error(
+      env.payments.flutterwaveConfigMessage || 'Flutterwave secret key is not configured.'
+    );
+    err.statusCode = 503;
+    err.code = 'FLUTTERWAVE_NOT_CONFIGURED';
+    throw err;
+  }
   if (!env.payments.flutterwaveEnabled) {
     const err = new Error('Flutterwave collection is not enabled.');
     err.statusCode = 503;
     err.code = 'FLUTTERWAVE_DISABLED';
-    throw err;
-  }
-  if (!env.payments.flutterwaveSecretKey) {
-    const err = new Error('Flutterwave secret key is not configured.');
-    err.statusCode = 503;
-    err.code = 'FLUTTERWAVE_NOT_CONFIGURED';
     throw err;
   }
 }
