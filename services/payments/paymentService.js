@@ -209,7 +209,14 @@ async function loadInvoiceByToken(token) {
 async function getInvoiceForToken(token) {
   const methods = await assertPaymentsEnabled();
   const invoice = await loadInvoiceByToken(token);
-  return { invoice: publicInvoice(invoice), methods };
+  const receipt = invoice.status === 'paid' ? await repos.findLatestReceiptForInvoice(invoice.id) : null;
+  return {
+    invoice: publicInvoice(invoice, {
+      receiptNumber: receipt?.receipt_number || null,
+      paymentReference: receipt?.attempt_reference || null,
+    }),
+    methods,
+  };
 }
 
 async function initializeFlutterwave(token) {
@@ -224,6 +231,11 @@ async function initializeFlutterwave(token) {
   const invoice = await loadInvoiceByToken(token);
   if (invoice.status === 'paid') fail(409, 'INVOICE_PAID', 'This invoice is already paid.');
   if (invoice.status === 'cancelled') fail(409, 'INVOICE_CANCELLED', 'This invoice is cancelled.');
+
+  const existing = await repos.findOpenAttempt(invoice.id, 'flutterwave');
+  if (existing?.checkout_url) {
+    return { checkoutUrl: existing.checkout_url, reference: existing.reference };
+  }
 
   const reference = generateFinanceReference('AAIRI-PAY');
   const attempt = await repos.createAttempt({
@@ -291,9 +303,12 @@ async function settleVerifiedAttempt(attempt, verifiedAmount, verifiedCurrency, 
         invoiceNumber: invoice.invoice_number,
         applicationReference: invoice.application_reference,
         enterpriseName: invoice.enterprise_name,
+        applicantEmail: invoice.applicant_email,
+        feeName: invoice.fee_name,
         amountReceived: verifiedAmount,
         currency: verifiedCurrency,
         method: attempt.method,
+        paymentReference: attempt.reference,
         verifiedAt: new Date().toISOString(),
       },
     });
@@ -349,6 +364,15 @@ async function initializeBankTransfer(token) {
   const invoice = await loadInvoiceByToken(token);
   if (invoice.status === 'paid') fail(409, 'INVOICE_PAID', 'This invoice is already paid.');
   const bank = await repos.getBankSettings();
+  const existing = await repos.findOpenAttempt(invoice.id, 'bank_transfer');
+  if (existing) {
+    return {
+      reference: existing.reference,
+      invoice: publicInvoice(invoice),
+      bank,
+      narrationHint: existing.reference,
+    };
+  }
   const reference = generateFinanceReference('AAIRI-BTR');
   await repos.createAttempt({
     invoiceId: invoice.id,
@@ -445,6 +469,24 @@ async function reviewBankTransfer(id, action, body, admin) {
   return { approved: true };
 }
 
+function publicReceipt(receipt, attempt, invoice) {
+  if (!receipt) return null;
+  const snapshot = receipt.snapshot || {};
+  return {
+    receiptNumber: receipt.receipt_number,
+    invoiceNumber: snapshot.invoiceNumber || invoice.invoice_number,
+    applicationReference: snapshot.applicationReference || invoice.application_reference,
+    enterpriseName: snapshot.enterpriseName || invoice.enterprise_name,
+    applicantEmail: snapshot.applicantEmail || invoice.applicant_email || null,
+    feeName: snapshot.feeName || invoice.fee_name || null,
+    amountReceived: snapshot.amountReceived ?? invoice.amount_paid,
+    currency: snapshot.currency || invoice.currency,
+    method: snapshot.method || attempt.method,
+    paymentReference: snapshot.paymentReference || attempt.reference,
+    verifiedAt: snapshot.verifiedAt || receipt.created_at || null,
+  };
+}
+
 async function getStatusByReference(reference, token) {
   const invoice = await loadInvoiceByToken(token);
   const attempt = await repos.findAttemptByReference(reference);
@@ -457,6 +499,7 @@ async function getStatusByReference(reference, token) {
     status: attempt.status,
     invoiceStatus: invoice.status,
     receiptNumber: receipt?.receipt_number || null,
+    receipt: publicReceipt(receipt, attempt, invoice),
   };
 }
 
@@ -516,6 +559,7 @@ module.exports = {
   listFees: repos.listFees,
   listInvoices: repos.listInvoices,
   listAttempts: repos.listAttempts,
+  listAttemptsForApplication: repos.listAttemptsForApplication,
   listBankSubmissions: repos.listBankSubmissions,
   findBankSubmissionById: repos.findBankSubmissionById,
   listDocuments: repos.listDocuments,

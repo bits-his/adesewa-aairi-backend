@@ -1,5 +1,6 @@
 const { z } = require('zod');
 const paymentService = require('../services/payments/paymentService');
+const idempotency = require('../services/idempotencyService');
 const { sendSuccess, sendError } = require('../utils/response');
 
 const tokenParam = (req) => req.headers['x-invoice-token'] || req.query.token || req.body?.token;
@@ -31,8 +32,14 @@ async function getInvoice(req, res, next) {
 
 async function initFlutterwave(req, res, next) {
   try {
+    const started = await idempotency.begin('payments.flutterwave.initialize', req);
+    if (started.replay) {
+      return res.status(started.replay.statusCode).json(started.replay.body);
+    }
     const result = await paymentService.initializeFlutterwave(tokenParam(req));
-    return sendSuccess(res, 201, result);
+    const body = { success: true, data: result, requestId: res.locals.requestId };
+    await idempotency.store('payments.flutterwave.initialize', started.keyHash, 201, body);
+    return res.status(201).json(body);
   } catch (err) {
     return next(err);
   }
@@ -56,8 +63,14 @@ async function verifyFlutterwave(req, res, next) {
 
 async function initBankTransfer(req, res, next) {
   try {
+    const started = await idempotency.begin('payments.bank.initialize', req);
+    if (started.replay) {
+      return res.status(started.replay.statusCode).json(started.replay.body);
+    }
     const result = await paymentService.initializeBankTransfer(tokenParam(req));
-    return sendSuccess(res, 201, result);
+    const body = { success: true, data: result, requestId: res.locals.requestId };
+    await idempotency.store('payments.bank.initialize', started.keyHash, 201, body);
+    return res.status(201).json(body);
   } catch (err) {
     return next(err);
   }

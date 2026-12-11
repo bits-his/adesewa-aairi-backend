@@ -1,4 +1,5 @@
 const aairiService = require('../services/aairiService');
+const idempotency = require('../services/idempotencyService');
 const { sendSuccess, sendError } = require('../utils/response');
 
 async function submitAairiContact(req, res, next) {
@@ -39,14 +40,21 @@ async function submitInvestorInterest(req, res, next) {
 
 async function submitApplication(req, res, next) {
   try {
+    const started = await idempotency.begin('applications', req);
+    if (started.replay) {
+      return res.status(started.replay.statusCode).json(started.replay.body);
+    }
     const doc = await aairiService.createApplication(req.validatedBody);
-    return sendSuccess(res, 201, {
+    const data = {
       referenceNumber: doc.referenceNumber,
       status: doc.status,
       submittedAt: doc.createdAt.toISOString(),
       planName: doc.planName,
       checkoutPath: doc.checkoutPath,
-    });
+    };
+    const body = { success: true, data, requestId: res.locals.requestId };
+    await idempotency.store('applications', started.keyHash, 201, body);
+    return res.status(201).json(body);
   } catch (err) {
     return next(err);
   }

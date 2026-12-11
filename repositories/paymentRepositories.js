@@ -384,16 +384,62 @@ async function findReceiptByPayment(paymentId) {
   return { ...rows[0], snapshot: parseJson(rows[0].snapshot) };
 }
 
+async function findLatestReceiptForInvoice(invoiceId) {
+  const [rows] = await execute(
+    `SELECT r.receipt_number, r.snapshot, p.reference AS attempt_reference, pay.amount_received, pay.currency,
+            pay.created_at AS collected_at, pay.method
+     FROM aairi_payment_receipts r
+     INNER JOIN aairi_payments pay ON pay.id = r.payment_id
+     INNER JOIN aairi_payment_attempts p ON p.id = pay.attempt_id
+     WHERE pay.invoice_id = ?
+     ORDER BY r.id DESC
+     LIMIT 1`,
+    [invoiceId]
+  );
+  if (!rows[0]) return null;
+  return { ...rows[0], snapshot: parseJson(rows[0].snapshot) };
+}
+
 async function listAttempts() {
   const [rows] = await execute(
-    `SELECT p.*, i.invoice_number, i.currency AS invoice_currency, a.reference_number AS application_reference,
-            a.enterprise_name, a.applicant_email, f.name AS fee_name
+    `SELECT p.*, i.invoice_number, i.status AS invoice_status, i.currency AS invoice_currency,
+            a.reference_number AS application_reference, a.enterprise_name, a.applicant_email, f.name AS fee_name,
+            pay.amount_received, pay.payment_reference, pay.created_at AS collected_at, r.receipt_number
      FROM aairi_payment_attempts p
      INNER JOIN aairi_invoices i ON i.id = p.invoice_id
      INNER JOIN aairi_applications a ON a.id = i.application_id
      INNER JOIN aairi_fee_configurations f ON f.id = i.fee_id
+     LEFT JOIN aairi_payments pay ON pay.attempt_id = p.id
+     LEFT JOIN aairi_payment_receipts r ON r.payment_id = pay.id
      ORDER BY p.created_at DESC
      LIMIT 200`
+  );
+  return rows;
+}
+
+async function findOpenAttempt(invoiceId, method) {
+  const [rows] = await execute(
+    `SELECT * FROM aairi_payment_attempts
+     WHERE invoice_id = ? AND method = ?
+       AND status IN ('initiated', 'pending', 'awaiting_proof', 'awaiting_verification')
+     ORDER BY id DESC
+     LIMIT 1`,
+    [invoiceId, method]
+  );
+  return rows[0] || null;
+}
+
+async function listAttemptsForApplication(applicationId) {
+  const [rows] = await execute(
+    `SELECT p.reference, p.method, p.status, p.expected_amount, p.expected_currency, p.created_at,
+            i.invoice_number, i.status AS invoice_status, pay.amount_received, r.receipt_number, pay.created_at AS collected_at
+     FROM aairi_payment_attempts p
+     INNER JOIN aairi_invoices i ON i.id = p.invoice_id
+     LEFT JOIN aairi_payments pay ON pay.attempt_id = p.id
+     LEFT JOIN aairi_payment_receipts r ON r.payment_id = pay.id
+     WHERE i.application_id = ?
+     ORDER BY p.created_at DESC`,
+    [applicationId]
   );
   return rows;
 }
@@ -568,6 +614,7 @@ module.exports = {
   saveInvoiceToken,
   findInvoiceByAccessTokenHash,
   createAttempt,
+  findOpenAttempt,
   findAttemptById,
   findAttemptByReference,
   updateAttempt,
@@ -577,7 +624,9 @@ module.exports = {
   markInvoicePaid,
   createReceipt,
   findReceiptByPayment,
+  findLatestReceiptForInvoice,
   listAttempts,
+  listAttemptsForApplication,
   createBankSubmission,
   findBankSubmissionById,
   findBankSubmissionByAttempt,

@@ -81,7 +81,7 @@ Shared Express REST API for **Adesewa Concept Ltd (ACL)** (`aclwebsite`) and **A
 
 ## API Endpoints (`/api/v1`)
 
-- `GET /api/v1/health` — MySQL connectivity check (`SELECT 1`)
+- `GET /api/v1/health` — Application + MySQL readiness. HTTP 200 `{ status: "ready", database: "connected" }` only when `SELECT 1` succeeds (3s timeout, `Cache-Control: no-store`). HTTP 503 `DB_UNAVAILABLE` otherwise.
 - `POST /api/v1/acl/contact` — ACL contact inquiry (`ACL-INQ-YYYY-XXXXX`)
 - `POST /api/v1/acl/aairi-eoi` — ACL AAIRI expression of interest (`ACL-EOI-YYYY-XXXXX`)
 - `POST /api/v1/contact` — AAIRI contact enquiry (`ENQ-YYYY-XXXXX`)
