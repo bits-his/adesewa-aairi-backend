@@ -10,6 +10,8 @@ const repos = require('../../repositories/paymentRepositories');
 const adminAuditRepository = require('../../repositories/admin/adminAuditRepository');
 const flutterwaveService = require('./flutterwaveService');
 
+const BANK_PROOF_WINDOW_MS = 30 * 60 * 1000;
+
 function fail(statusCode, code, message) {
   const err = new Error(message);
   err.statusCode = statusCode;
@@ -89,8 +91,19 @@ async function createFee(body, admin) {
   return fee;
 }
 
-async function listPublishedPlans() {
-  return (await repos.listPublishedPlans()).map((plan) => ({
+function isoDate(value) {
+  if (!value) return null;
+  if (typeof value === 'string') return value.slice(0, 10);
+  if (value instanceof Date) {
+    const shifted = new Date(value.getTime() - value.getTimezoneOffset() * 60000);
+    return shifted.toISOString().slice(0, 10);
+  }
+  return String(value).slice(0, 10);
+}
+
+function publicPlan(plan, currentSlug) {
+  if (!plan) return null;
+  return {
     id: plan.id,
     slug: plan.slug,
     name: plan.name,
@@ -98,10 +111,40 @@ async function listPublishedPlans() {
     features: plan.features,
     currency: plan.currency,
     amount: plan.amount,
-    isRecommended: Boolean(plan.is_recommended),
+    isRecommended: Boolean(plan.is_recommended) || plan.slug === currentSlug,
     displayOrder: plan.display_order,
     programmePhase: plan.programme_phase,
-  }));
+    startsOn: isoDate(plan.starts_on),
+    endsOn: isoDate(plan.ends_on),
+    isCurrent: plan.slug === currentSlug,
+  };
+}
+
+async function listPublishedPlans() {
+  const windows = await repos.listPublishedPlans();
+  const current = repos.resolveCurrentPlan(windows);
+  const currentSlug = current?.slug || null;
+  const mapped = windows.map((plan) => publicPlan(plan, currentSlug));
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Lagos' }).format(new Date());
+  const unexpired = mapped.filter((plan) => !plan.endsOn || plan.endsOn >= today);
+  const earlyBird = unexpired.find((plan) => plan.slug === 'early-bird-fee');
+  const earlyBirdOpen = Boolean(
+    earlyBird?.startsOn && earlyBird?.endsOn && earlyBird.startsOn <= today && today <= earlyBird.endsOn
+  );
+  const visible = earlyBirdOpen && earlyBird
+    ? [earlyBird]
+    : unexpired.filter((plan) => plan.slug !== 'early-bird-fee');
+  const currentPlan = visible.find((plan) => plan.isCurrent) || mapped.find((plan) => plan.isCurrent) || visible[0] || null;
+  return {
+    currentPlan,
+    windows: visible,
+    plans: visible,
+  };
+}
+
+async function resolveCurrentFee() {
+  const windows = await repos.listPublishedPlans();
+  return repos.resolveCurrentPlan(windows);
 }
 
 async function updateFee(id, body, admin) {
@@ -114,6 +157,8 @@ async function updateFee(id, body, admin) {
     programmePhase: body.programmePhase ?? existing.programme_phase,
     currency: body.currency ?? existing.currency,
     amount: body.amount ?? existing.amount,
+    startsOn: body.startsOn ?? existing.starts_on,
+    endsOn: body.endsOn ?? existing.ends_on,
     isActive: body.isActive ?? existing.is_active,
     isRecommended: body.isRecommended ?? existing.is_recommended,
     displayOrder: body.displayOrder ?? existing.display_order,
@@ -358,23 +403,48 @@ async function handleFlutterwaveWebhook(headers, body) {
   }
 }
 
+function proofWindow(attempt) {
+  if (!attempt?.expires_at) {
+    return { sentAt: null, proofDueAt: null, windowMs: BANK_PROOF_WINDOW_MS };
+  }
+  const due = new Date(attempt.expires_at);
+  return {
+    sentAt: new Date(due.getTime() - BANK_PROOF_WINDOW_MS).toISOString(),
+    proofDueAt: due.toISOString(),
+    windowMs: BANK_PROOF_WINDOW_MS,
+  };
+}
+
+async function serializeBankPayin(attempt, invoice) {
+  const bank = await repos.getBankSettings();
+  const existing = await repos.findBankSubmissionByAttempt(attempt.id);
+  let proofFileName = null;
+  if (existing) {
+    const docs = await repos.listDocuments(existing.id);
+    proofFileName = docs[0]?.original_name || null;
+  }
+  return {
+    reference: attempt.reference,
+    invoice: publicInvoice(invoice),
+    bank,
+    narrationHint: attempt.reference,
+    ...proofWindow(attempt),
+    proofSubmitted: Boolean(existing),
+    proofFileName,
+    attemptStatus: attempt.status,
+    pendingReceipt: existing ? pendingReceiptView(invoice, attempt, existing, proofFileName) : null,
+  };
+}
+
 async function initializeBankTransfer(token) {
   const methods = await assertPaymentsEnabled();
   if (!methods.bankTransfer.enabled) fail(503, 'BANK_TRANSFER_DISABLED', 'Bank transfer is not enabled.');
   const invoice = await loadInvoiceByToken(token);
   if (invoice.status === 'paid') fail(409, 'INVOICE_PAID', 'This invoice is already paid.');
-  const bank = await repos.getBankSettings();
   const existing = await repos.findOpenAttempt(invoice.id, 'bank_transfer');
-  if (existing) {
-    return {
-      reference: existing.reference,
-      invoice: publicInvoice(invoice),
-      bank,
-      narrationHint: existing.reference,
-    };
-  }
+  if (existing) return serializeBankPayin(existing, invoice);
   const reference = generateFinanceReference('AAIRI-BTR');
-  await repos.createAttempt({
+  const created = await repos.createAttempt({
     invoiceId: invoice.id,
     reference,
     method: 'bank_transfer',
@@ -383,12 +453,29 @@ async function initializeBankTransfer(token) {
     expectedCurrency: invoice.currency,
     status: 'awaiting_proof',
   });
-  return {
-    reference,
-    invoice: publicInvoice(invoice),
-    bank,
-    narrationHint: reference,
-  };
+  return serializeBankPayin(created, invoice);
+}
+
+async function markBankTransferSent(token, reference) {
+  await assertPaymentsEnabled();
+  const invoice = await loadInvoiceByToken(token);
+  const attempt = await repos.findAttemptByReference(reference);
+  if (!attempt || attempt.invoice_id !== invoice.id || attempt.method !== 'bank_transfer') {
+    fail(404, 'ATTEMPT_NOT_FOUND', 'Bank transfer reference is invalid for this invoice.');
+  }
+  if (!attempt.expires_at) {
+    const due = new Date(Date.now() + BANK_PROOF_WINDOW_MS);
+    await repos.updateAttempt(attempt.id, { expires_at: due });
+    await repos.addAttemptHistory(
+      attempt.id,
+      attempt.status,
+      attempt.status,
+      null,
+      'Transfer marked as sent; 30-minute proof window started'
+    );
+    attempt.expires_at = due;
+  }
+  return serializeBankPayin(attempt, invoice);
 }
 
 async function submitBankProof(token, fields, file) {
@@ -401,13 +488,16 @@ async function submitBankProof(token, fields, file) {
   const existing = await repos.findBankSubmissionByAttempt(attempt.id);
   if (existing) fail(409, 'EVIDENCE_EXISTS', 'Proof of payment has already been submitted for this attempt.');
   if (!file) fail(422, 'FILE_REQUIRED', 'A proof of payment file is required.');
+  if (!attempt.expires_at) {
+    fail(422, 'TRANSFER_NOT_SENT', 'Mark the transfer as sent before uploading your payment receipt.');
+  }
 
   const submission = await repos.createBankSubmission({
     attemptId: attempt.id,
-    senderAccountName: fields.senderAccountName,
-    sendingBank: fields.sendingBank,
-    sendingCountry: fields.sendingCountry,
-    transferDate: fields.transferDate,
+    senderAccountName: (fields.senderAccountName || '').trim() || 'Proof of payment',
+    sendingBank: (fields.sendingBank || '').trim() || 'Not provided',
+    sendingCountry: (fields.sendingCountry || '').trim() || 'Not provided',
+    transferDate: fields.transferDate || new Date().toISOString().slice(0, 10),
     declaredAmount: fields.declaredAmount,
     declaredCurrency: fields.declaredCurrency,
     bankTransactionReference: fields.bankTransactionReference,
@@ -417,7 +507,8 @@ async function submitBankProof(token, fields, file) {
   await repos.addDocument(submission.id, file);
   await repos.updateAttempt(attempt.id, { status: 'awaiting_verification' });
   await repos.addAttemptHistory(attempt.id, attempt.status, 'awaiting_verification', null, 'Proof of payment uploaded');
-  return { submitted: true, reference: attempt.reference };
+  const pending = pendingReceiptView(invoice, attempt, submission, file.originalName);
+  return { submitted: true, reference: attempt.reference, pendingReceipt: pending };
 }
 
 async function reviewBankTransfer(id, action, body, admin) {
@@ -469,6 +560,23 @@ async function reviewBankTransfer(id, action, body, admin) {
   return { approved: true };
 }
 
+function pendingReceiptView(invoice, attempt, submission, proofFileName) {
+  if (!submission) return null;
+  return {
+    receiptNumber: null,
+    status: 'pending_verification',
+    title: 'Payment receipt (pending verification)',
+    invoiceNumber: invoice.invoice_number,
+    applicationReference: invoice.application_reference,
+    enterpriseName: invoice.enterprise_name,
+    paymentReference: attempt.reference,
+    amount: invoice.amount_due,
+    currency: invoice.currency,
+    proofFileName: proofFileName || null,
+    submittedAt: submission.created_at || new Date().toISOString(),
+  };
+}
+
 function publicReceipt(receipt, attempt, invoice) {
   if (!receipt) return null;
   const snapshot = receipt.snapshot || {};
@@ -493,6 +601,12 @@ async function getStatusByReference(reference, token) {
   if (!attempt || attempt.invoice_id !== invoice.id) fail(404, 'ATTEMPT_NOT_FOUND', 'Payment reference not found.');
   const payment = await repos.findPaymentByAttempt(attempt.id);
   const receipt = payment ? await repos.findReceiptByPayment(payment.id) : null;
+  const submission = attempt.method === 'bank_transfer' ? await repos.findBankSubmissionByAttempt(attempt.id) : null;
+  let proofFileName = null;
+  if (submission) {
+    const docs = await repos.listDocuments(submission.id);
+    proofFileName = docs[0]?.original_name || null;
+  }
   return {
     reference: attempt.reference,
     method: attempt.method,
@@ -500,6 +614,8 @@ async function getStatusByReference(reference, token) {
     invoiceStatus: invoice.status,
     receiptNumber: receipt?.receipt_number || null,
     receipt: publicReceipt(receipt, attempt, invoice),
+    pendingReceipt: receipt ? null : pendingReceiptView(invoice, attempt, submission, proofFileName),
+    proofFileName,
   };
 }
 
@@ -512,8 +628,20 @@ async function getReceipt(reference, token) {
 }
 
 function persistUpload(file) {
-  const allowed = ['application/pdf', 'image/jpeg', 'image/png'];
-  if (!allowed.includes(file.mimetype)) fail(422, 'INVALID_FILE', 'Only PDF, JPG and PNG files are accepted.');
+  const mime = String(file.mimetype || '').toLowerCase();
+  const ext = path.extname(file.originalname || '').toLowerCase();
+  const allowedMime = new Set([
+    'application/pdf',
+    'image/jpeg',
+    'image/jpg',
+    'image/pjpeg',
+    'image/png',
+    'image/webp',
+  ]);
+  const allowedExt = new Set(['.pdf', '.jpg', '.jpeg', '.png', '.webp']);
+  if (!allowedMime.has(mime) && !allowedExt.has(ext)) {
+    fail(422, 'INVALID_FILE', 'Only PDF, JPG, PNG or WebP files are accepted.');
+  }
   const maxBytes = env.payments.maxUploadMb * 1024 * 1024;
   if (file.size > maxBytes) fail(422, 'FILE_TOO_LARGE', `Maximum upload size is ${env.payments.maxUploadMb} MB.`);
   const dir = uploadRoot();
@@ -539,6 +667,7 @@ async function documentAbsolutePath(documentId, admin) {
 module.exports = {
   getMethods,
   listPublishedPlans,
+  resolveCurrentFee,
   createFee,
   updateFee,
   recommendFee,
@@ -550,6 +679,7 @@ module.exports = {
   verifyFlutterwave,
   handleFlutterwaveWebhook,
   initializeBankTransfer,
+  markBankTransferSent,
   submitBankProof,
   reviewBankTransfer,
   getStatusByReference,

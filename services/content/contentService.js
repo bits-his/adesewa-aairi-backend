@@ -63,10 +63,30 @@ async function publicDecorate(content) {
     const asset = await mediaRepository.findById(content.featuredImageId);
     coverUrl = storageService.publicUrlFor(asset);
   }
+  const attachments = await contentRepository.listContentMedia(content.id);
+  const gallery = attachments
+    .filter((item) => item.usageType === 'gallery')
+    .map((item) => ({
+      id: item.assetId,
+      url: `/api/v1/cms-assets/${item.assetId}`,
+      alt: item.altText || item.originalFilename,
+    }));
+  const videoFile = attachments.find((item) => item.usageType === 'video');
+  const documentFile = attachments.find((item) => item.usageType === 'document');
   return {
     ...decorate(content, revision),
     tags,
     coverUrl,
+    gallery,
+    videoAssetUrl: videoFile ? `/api/v1/cms-assets/${videoFile.assetId}` : null,
+    documentAsset: documentFile
+      ? {
+          id: documentFile.assetId,
+          url: `/api/v1/cms-assets/${documentFile.assetId}`,
+          filename: documentFile.originalFilename,
+          mimeType: documentFile.mimeType,
+        }
+      : null,
   };
 }
 
@@ -100,11 +120,27 @@ async function saveDraft(admin, payload, existingId) {
   const slug = await uniqueSlug(requestedSlug, existingId);
   const bodyJson = sanitizeBody(payload.bodyJson);
   const bodyHtml = bodyToHtml(bodyJson);
-  const payloadJson = payload.payload || {};
+  const payloadJson = { ...(payload.payload || {}) };
+  const featuredImageId = payload.featuredImageId || null;
+  const galleryImageIds = [...new Set((payloadJson.galleryImageIds || []).map(Number).filter(Boolean))]
+    .filter((id) => id !== featuredImageId)
+    .slice(0, 19);
+  payloadJson.galleryImageIds = galleryImageIds;
+
+  const videoAssetId = payloadJson.videoAssetId || null;
+  const documentAssetId = payloadJson.documentAssetId || null;
+  payloadJson.videoAssetId = videoAssetId;
+  payloadJson.documentAssetId = documentAssetId;
+  payloadJson.documentNote = String(payloadJson.documentNote || '').slice(0, 500);
+
   if (payloadJson.videoUrl) {
     const embed = allowlistedEmbed(payloadJson.videoUrl);
-    if (payloadJson.videoUrl && !embed) throw fail(422, 'INVALID_VIDEO', 'Only YouTube or Vimeo URLs are allowed.');
-    payloadJson.videoUrl = embed;
+    if (!embed && !videoAssetId) {
+      throw fail(422, 'INVALID_VIDEO', 'Only YouTube or Vimeo URLs are allowed, or upload an MP4/WebM file.');
+    }
+    payloadJson.videoUrl = embed || '';
+  } else {
+    payloadJson.videoUrl = '';
   }
 
   let content;
@@ -155,8 +191,22 @@ async function saveDraft(admin, payload, existingId) {
     content = await contentRepository.findById(id);
   }
 
-  if (payload.featuredImageId) {
-    await mediaRepository.setVisibility(payload.featuredImageId, 'public');
+  const mediaLinks = [];
+  if (featuredImageId) {
+    mediaLinks.push({ assetId: featuredImageId, usageType: 'cover', sortOrder: 0 });
+  }
+  galleryImageIds.forEach((assetId, index) => {
+    mediaLinks.push({ assetId, usageType: 'gallery', sortOrder: index + 1 });
+  });
+  if (videoAssetId) {
+    mediaLinks.push({ assetId: videoAssetId, usageType: 'video', sortOrder: 0 });
+  }
+  if (documentAssetId) {
+    mediaLinks.push({ assetId: documentAssetId, usageType: 'document', sortOrder: 0 });
+  }
+  await contentRepository.replaceContentMedia(content.id, mediaLinks);
+  for (const link of mediaLinks) {
+    await mediaRepository.setVisibility(link.assetId, 'public');
   }
 
   const revision = await contentRepository.createRevision({
@@ -309,7 +359,8 @@ async function loadPreview(token) {
   const revision = content.draftRevisionId
     ? await contentRepository.getRevision(content.draftRevisionId)
     : null;
-  return { ...decorate(content, revision), tags: await contentRepository.listTags(content.id), preview: true };
+  const decorated = await publicDecorate({ ...content, status: 'published', publishedRevisionId: content.draftRevisionId || content.publishedRevisionId });
+  return { ...(decorated || decorate(content, revision)), tags: await contentRepository.listTags(content.id), preview: true };
 }
 
 async function publicBySlug(slug) {

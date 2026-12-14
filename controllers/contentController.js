@@ -19,6 +19,9 @@ function mapPublicItem(item) {
     coverUrl: item.coverUrl || (item.featuredImageId ? `/api/v1/cms-assets/${item.featuredImageId}` : null),
     readingTimeMinutes: item.readingTimeMinutes,
     payload: item.payload || {},
+    gallery: item.gallery || [],
+    videoAssetUrl: item.videoAssetUrl || null,
+    documentAsset: item.documentAsset || null,
   };
 }
 
@@ -112,6 +115,9 @@ async function asset(req, res, next) {
       const buffer = await storageService.readLocal(media.storageKey);
       res.setHeader('Content-Type', media.mimeType);
       res.setHeader('Cache-Control', media.visibility === 'public' ? 'public, max-age=86400' : 'private, no-store');
+      if (!String(media.mimeType || '').startsWith('image/')) {
+        res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(media.originalFilename || 'download')}"`);
+      }
       return res.send(buffer);
     }
     const url = storageService.publicUrlFor(media);

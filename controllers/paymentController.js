@@ -7,7 +7,7 @@ const tokenParam = (req) => req.headers['x-invoice-token'] || req.query.token ||
 
 async function plans(req, res, next) {
   try {
-    return sendSuccess(res, 200, { plans: await paymentService.listPublishedPlans() });
+    return sendSuccess(res, 200, await paymentService.listPublishedPlans());
   } catch (err) {
     return next(err);
   }
@@ -76,16 +76,32 @@ async function initBankTransfer(req, res, next) {
   }
 }
 
+async function markBankSent(req, res, next) {
+  try {
+    const parsed = z
+      .object({
+        token: z.string().min(20),
+        reference: z.string().min(8),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) return sendError(res, 422, 'VALIDATION_ERROR', 'token and reference are required.');
+    const result = await paymentService.markBankTransferSent(parsed.data.token, parsed.data.reference);
+    return sendSuccess(res, 200, result);
+  } catch (err) {
+    return next(err);
+  }
+}
+
 async function submitBankTransfer(req, res, next) {
   try {
     const parsed = z
       .object({
         token: z.string().min(20),
         reference: z.string().min(8),
-        senderAccountName: z.string().min(2).max(180),
-        sendingBank: z.string().min(2).max(180),
-        sendingCountry: z.string().min(2).max(100),
-        transferDate: z.string().min(8),
+        senderAccountName: z.string().max(180).optional(),
+        sendingBank: z.string().max(180).optional(),
+        sendingCountry: z.string().max(100).optional(),
+        transferDate: z.string().optional(),
         declaredAmount: z.coerce.number().positive(),
         declaredCurrency: z.string().length(3),
         bankTransactionReference: z.string().max(120).optional(),
@@ -127,6 +143,7 @@ module.exports = {
   initFlutterwave,
   verifyFlutterwave,
   initBankTransfer,
+  markBankSent,
   submitBankTransfer,
   status,
   receipt,

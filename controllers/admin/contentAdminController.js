@@ -4,29 +4,49 @@ const { sendSuccess, sendError } = require('../../utils/response');
 
 const contentTypes = ['article', 'announcement', 'press_release', 'gallery', 'video', 'document'];
 
+const optionalPositiveInt = z.preprocess((value) => {
+  if (value === '' || value === undefined || value === null) return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : value;
+}, z.number().int().positive().nullable().optional());
+
 const draftSchema = z.object({
   title: z.string().trim().min(3).max(220),
   slug: z.string().trim().max(240).optional().or(z.literal('')),
   excerpt: z.string().trim().max(500).optional().or(z.literal('')),
   contentType: z.enum(contentTypes),
-  categoryId: z.number().int().positive().optional().nullable(),
+  categoryId: optionalPositiveInt,
   tagIds: z.array(z.number().int().positive()).optional(),
   bodyJson: z.any().optional(),
-  seo: z
+  seo: z.preprocess((value) => {
+    if (!value || typeof value !== 'object') return {};
+    return {
+      title: String(value.title || '').slice(0, 70),
+      description: String(value.description || '').slice(0, 180),
+      canonicalUrl: String(value.canonicalUrl || '').slice(0, 400),
+    };
+  }, z.object({
+    title: z.string().max(70).optional(),
+    description: z.string().max(180).optional(),
+    canonicalUrl: z.string().max(400).optional(),
+  })).optional(),
+  payload: z
     .object({
-      title: z.string().max(70).optional(),
-      description: z.string().max(180).optional(),
-      canonicalUrl: z.string().max(400).optional(),
+      videoUrl: z.string().max(800).optional().or(z.literal('')),
+      videoAssetId: optionalPositiveInt,
+      documentNote: z.string().max(500).optional().or(z.literal('')),
+      documentAssetId: optionalPositiveInt,
+      galleryImageIds: z.array(z.number().int().positive()).max(19).optional(),
     })
+    .passthrough()
     .optional(),
-  payload: z.any().optional(),
-  featuredImageId: z.number().int().positive().optional().nullable(),
+  featuredImageId: optionalPositiveInt,
   isFeatured: z.boolean().optional(),
   featuredOrder: z.number().int().optional(),
   homepageVisible: z.boolean().optional(),
   searchVisible: z.boolean().optional(),
-  programmeCycle: z.string().max(40).optional().nullable(),
-  scheduledAt: z.string().optional().nullable(),
+  programmeCycle: z.string().max(40).optional().nullable().or(z.literal('')),
+  scheduledAt: z.preprocess((value) => (value === '' ? null : value), z.string().optional().nullable()),
   rowVersion: z.number().int().optional(),
 });
 
@@ -72,12 +92,14 @@ async function getOne(req, res, next) {
   try {
     const item = await contentService.findById(req.params.id);
     if (!item) return sendError(res, 404, 'NOT_FOUND', 'Content was not found.');
-    const [tags, revisions] = await Promise.all([
-      require('../../repositories/contentRepository').listTags(item.id),
+    const contentRepository = require('../../repositories/contentRepository');
+    const [tags, revisions, attachments] = await Promise.all([
+      contentRepository.listTags(item.id),
       contentService.listRevisions(item.id),
+      contentRepository.listContentMedia(item.id),
     ]);
     const draft = item.draftRevisionId ? await contentService.getRevision(item.draftRevisionId) : null;
-    return sendSuccess(res, 200, { item, tags, revisions, draft });
+    return sendSuccess(res, 200, { item, tags, revisions, draft, attachments });
   } catch (err) {
     return next(err);
   }
@@ -86,7 +108,9 @@ async function getOne(req, res, next) {
 async function create(req, res, next) {
   try {
     const parsed = draftSchema.safeParse(req.body);
-    if (!parsed.success) return sendError(res, 422, 'VALIDATION_ERROR', 'Invalid content payload.');
+    if (!parsed.success) {
+      return sendError(res, 422, 'VALIDATION_ERROR', 'Invalid content payload.', parsed.error.flatten().fieldErrors);
+    }
     const item = await contentService.saveDraft(req.admin, parsed.data);
     return sendSuccess(res, 201, { item });
   } catch (err) {
@@ -98,7 +122,9 @@ async function create(req, res, next) {
 async function update(req, res, next) {
   try {
     const parsed = draftSchema.safeParse(req.body);
-    if (!parsed.success) return sendError(res, 422, 'VALIDATION_ERROR', 'Invalid content payload.');
+    if (!parsed.success) {
+      return sendError(res, 422, 'VALIDATION_ERROR', 'Invalid content payload.', parsed.error.flatten().fieldErrors);
+    }
     const item = await contentService.saveDraft(req.admin, parsed.data, Number(req.params.id));
     return sendSuccess(res, 200, { item });
   } catch (err) {

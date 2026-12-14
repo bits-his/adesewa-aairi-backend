@@ -61,6 +61,13 @@ async function startServer() {
       console.log(`ACL & AAIRI Backend listening on http://localhost:${env.port} (${env.nodeEnv})`);
       startScheduledPublisher();
     });
+    httpServer.on('error', (err) => {
+      if (err.code === 'EADDRINUSE') {
+        console.error(`Port ${env.port} is already in use. Another API process is running — leave that one, or stop it and save again.`);
+        process.exit(0);
+      }
+      throw err;
+    });
 
     process.once('SIGINT', () => shutdown('SIGINT'));
     process.once('SIGTERM', () => shutdown('SIGTERM'));

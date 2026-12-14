@@ -32,14 +32,44 @@ function mapFee(row) {
   };
 }
 
+function isoDate(value) {
+  if (!value) return '';
+  if (typeof value === 'string') return value.slice(0, 10);
+  if (value instanceof Date) {
+    const shifted = new Date(value.getTime() - value.getTimezoneOffset() * 60000);
+    return shifted.toISOString().slice(0, 10);
+  }
+  return String(value).slice(0, 10);
+}
+
+function calendarTodayLagos(date = new Date()) {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Lagos' }).format(date);
+}
+
 function sortPlans(rows) {
   return [...rows].sort((a, b) => {
-    const rec = Number(Boolean(b.is_recommended)) - Number(Boolean(a.is_recommended));
-    if (rec !== 0) return rec;
+    const start = isoDate(a.starts_on).localeCompare(isoDate(b.starts_on));
+    if (start !== 0) return start;
     const order = Number(a.display_order || 0) - Number(b.display_order || 0);
     if (order !== 0) return order;
     return Number(a.amount) - Number(b.amount);
   });
+}
+
+function resolveCurrentPlan(plans, today = calendarTodayLagos()) {
+  const dated = (plans || []).filter((plan) => plan.starts_on && plan.ends_on);
+  const matching = dated
+    .filter((plan) => isoDate(plan.starts_on) <= today && today <= isoDate(plan.ends_on))
+    .sort((a, b) => isoDate(b.starts_on).localeCompare(isoDate(a.starts_on)));
+  if (matching[0]) return matching[0];
+  const upcoming = dated
+    .filter((plan) => isoDate(plan.starts_on) > today)
+    .sort((a, b) => isoDate(a.starts_on).localeCompare(isoDate(b.starts_on)));
+  if (upcoming[0]) return upcoming[0];
+  const past = dated
+    .filter((plan) => isoDate(plan.ends_on) < today)
+    .sort((a, b) => isoDate(b.ends_on).localeCompare(isoDate(a.ends_on)));
+  return past[0] || dated[0] || plans[0] || null;
 }
 
 async function listFees() {
@@ -96,8 +126,8 @@ async function createFee(data) {
   const [result] = await execute(
     `INSERT INTO aairi_fee_configurations
       (slug, name, description, features_json, programme_phase, currency, amount, is_active, is_published,
-       is_recommended, display_order, flutterwave_enabled, bank_transfer_enabled, current_version)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 1)`,
+       is_recommended, display_order, starts_on, ends_on, flutterwave_enabled, bank_transfer_enabled, current_version)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, 1)`,
     [
       data.slug,
       data.name,
@@ -109,6 +139,8 @@ async function createFee(data) {
       data.isActive ? 1 : 0,
       data.isRecommended ? 1 : 0,
       Number(data.displayOrder) || 0,
+      data.startsOn || data.starts_on || null,
+      data.endsOn || data.ends_on || null,
       data.flutterwaveEnabled === false ? 0 : 1,
       data.bankTransferEnabled === false ? 0 : 1,
     ]
@@ -128,7 +160,7 @@ async function updateFee(id, data) {
   await execute(
     `UPDATE aairi_fee_configurations
      SET name = ?, description = ?, features_json = ?, programme_phase = ?, currency = ?, amount = ?, is_active = ?,
-         is_recommended = ?, display_order = ?, flutterwave_enabled = ?, bank_transfer_enabled = ?
+         is_recommended = ?, display_order = ?, starts_on = ?, ends_on = ?, flutterwave_enabled = ?, bank_transfer_enabled = ?
      WHERE id = ?`,
     [
       data.name,
@@ -140,6 +172,8 @@ async function updateFee(id, data) {
       data.isActive === false || data.is_active === 0 ? 0 : 1,
       data.isRecommended || data.is_recommended ? 1 : 0,
       Number(data.displayOrder ?? data.display_order) || 0,
+      data.startsOn || data.starts_on || null,
+      data.endsOn || data.ends_on || null,
       data.flutterwaveEnabled === false || data.flutterwave_enabled === 0 ? 0 : 1,
       data.bankTransferEnabled === false || data.bank_transfer_enabled === 0 ? 0 : 1,
       id,
@@ -599,6 +633,7 @@ async function financeTotals() {
 module.exports = {
   listFees,
   listPublishedPlans,
+  resolveCurrentPlan,
   findFeeById,
   findFeeBySlug,
   createFee,

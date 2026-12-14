@@ -63,15 +63,15 @@ async function createInvestorInterest(data) {
 }
 
 async function createApplication(payload) {
-  let selectedFee = null;
-  if (payload.selectedPlanSlug) {
+  let selectedFee = await paymentService.resolveCurrentFee();
+  if (!selectedFee && payload.selectedPlanSlug) {
     selectedFee = await paymentRepos.findFeeBySlug(payload.selectedPlanSlug);
-    if (!selectedFee || !selectedFee.is_published || !selectedFee.is_active) {
-      const err = new Error('The selected plan is not available.');
-      err.statusCode = 422;
-      err.code = 'PLAN_UNAVAILABLE';
-      throw err;
-    }
+  }
+  if (selectedFee && (!selectedFee.is_published || !selectedFee.is_active)) {
+    const err = new Error('The Call for Applications fee is not available.');
+    err.statusCode = 422;
+    err.code = 'PLAN_UNAVAILABLE';
+    throw err;
   }
 
   const created = await createWithUniqueReference({

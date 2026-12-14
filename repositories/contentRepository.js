@@ -390,6 +390,50 @@ async function addHistory(entry) {
   );
 }
 
+async function replaceContentMedia(contentId, items) {
+  await execute('DELETE FROM aairi_content_media WHERE content_id = ?', [contentId]);
+  for (const item of items || []) {
+    await execute(
+      `INSERT INTO aairi_content_media (content_id, asset_id, usage_type, sort_order, caption, alt_text)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [
+        contentId,
+        item.assetId,
+        item.usageType,
+        item.sortOrder || 0,
+        item.caption || null,
+        item.altText || null,
+      ]
+    );
+  }
+}
+
+async function listContentMedia(contentId) {
+  const [rows] = await execute(
+    `SELECT m.id, m.content_id, m.asset_id, m.usage_type, m.sort_order, m.caption, m.alt_text,
+            a.original_filename, a.mime_type, a.visibility, a.storage_key, a.storage_provider
+     FROM aairi_content_media m
+     JOIN aairi_media_assets a ON a.id = m.asset_id
+     WHERE m.content_id = ?
+     ORDER BY m.sort_order ASC, m.id ASC`,
+    [contentId]
+  );
+  return rows.map((row) => ({
+    id: row.id,
+    contentId: row.content_id,
+    assetId: row.asset_id,
+    usageType: row.usage_type,
+    sortOrder: row.sort_order,
+    caption: row.caption,
+    altText: row.alt_text,
+    originalFilename: row.original_filename,
+    mimeType: row.mime_type,
+    visibility: row.visibility,
+    storageKey: row.storage_key,
+    storageProvider: row.storage_provider,
+  }));
+}
+
 async function countAssetUsage(assetId) {
   const [rows] = await execute(
     `SELECT
@@ -422,4 +466,6 @@ module.exports = {
   findRedirect,
   addHistory,
   countAssetUsage,
+  replaceContentMedia,
+  listContentMedia,
 };

@@ -13,6 +13,8 @@ const feeSchema = z.object({
   isActive: z.boolean().optional(),
   isRecommended: z.boolean().optional(),
   displayOrder: z.coerce.number().int().min(0).max(99).optional(),
+  startsOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable(),
+  endsOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable(),
   flutterwaveEnabled: z.boolean().optional(),
   bankTransferEnabled: z.boolean().optional(),
 });

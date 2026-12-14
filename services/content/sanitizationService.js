@@ -36,9 +36,27 @@ function safeHttpUrl(value) {
 function allowlistedEmbed(url) {
   const parsed = safeHttpUrl(url);
   if (!parsed) return null;
-  const host = new URL(parsed).hostname.replace(/^www\./, '');
-  if (host === 'youtube.com' || host === 'youtu.be' || host === 'youtube-nocookie.com') return parsed;
-  if (host === 'vimeo.com' || host === 'player.vimeo.com') return parsed;
+  const parsedUrl = new URL(parsed);
+  const host = parsedUrl.hostname.replace(/^www\./, '');
+  if (host === 'youtu.be') {
+    const id = parsedUrl.pathname.split('/').filter(Boolean)[0];
+    return id ? `https://www.youtube.com/embed/${id}` : null;
+  }
+  if (host === 'youtube.com' || host === 'm.youtube.com' || host === 'youtube-nocookie.com') {
+    const fromQuery = parsedUrl.searchParams.get('v');
+    const fromPath = parsedUrl.pathname.startsWith('/embed/')
+      ? parsedUrl.pathname.split('/')[2]
+      : parsedUrl.pathname.startsWith('/shorts/')
+        ? parsedUrl.pathname.split('/')[2]
+        : '';
+    const id = fromQuery || fromPath;
+    return id ? `https://www.youtube.com/embed/${id}` : null;
+  }
+  if (host === 'vimeo.com') {
+    const id = parsedUrl.pathname.split('/').filter(Boolean)[0];
+    return id && /^\d+$/.test(id) ? `https://player.vimeo.com/video/${id}` : null;
+  }
+  if (host === 'player.vimeo.com') return parsed;
   return null;
 }
 

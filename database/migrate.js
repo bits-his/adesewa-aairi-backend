@@ -77,6 +77,8 @@ async function ensureFeePlanColumns(conn) {
     ['is_recommended', 'TINYINT(1) NOT NULL DEFAULT 0'],
     ['display_order', 'INT NOT NULL DEFAULT 0'],
     ['features_json', 'JSON NULL'],
+    ['starts_on', 'DATE NULL'],
+    ['ends_on', 'DATE NULL'],
   ];
   for (const [name, definition] of columns) {
     const [rows] = await conn.execute(

@@ -40,6 +40,13 @@ function sniffMime(buffer, declared) {
   if (buffer.slice(0, 4).toString() === 'RIFF' && buffer.slice(8, 12).toString() === 'WEBP') return 'image/webp';
   if (buffer.slice(0, 4).toString() === '%PDF') return 'application/pdf';
   if (buffer[0] === 0x47 && buffer[1] === 0x49 && buffer[2] === 0x46) return 'image/gif';
+  if (buffer.slice(4, 8).toString() === 'ftyp') return 'video/mp4';
+  if (buffer[0] === 0x1a && buffer[1] === 0x45 && buffer[2] === 0xdf && buffer[3] === 0xa3) {
+    return 'video/webm';
+  }
+  if (buffer[0] === 0x50 && buffer[1] === 0x4b && declared === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') {
+    return declared;
+  }
   if (declared && ALLOWED_MIME.has(declared)) return declared;
   return null;
 }

@@ -1,70 +1,83 @@
-const { initDB, closeDB, execute } = require('../setup/db');
+const { initDB, closeDB, execute, getPool } = require('../setup/db');
 const repos = require('../repositories/paymentRepositories');
+const { purge } = require('./purgeRetiredFeePlans');
 
-/**
- * Three public programme fees aligned to AAIRI phases (USD, pan-African).
- * Travel, visas, and onsite accommodation for Botswana/Canada remain excluded.
- */
 const PLANS = [
   {
-    slug: 'foundation-diagnostic',
-    name: 'Foundation Diagnostic',
-    description: 'Phase 1 intake: baseline investment-readiness diagnostic for African agribusiness SMEs.',
+    slug: 'early-bird-fee',
+    name: 'Early Bird Fee',
+    description: 'Call for Applications window with the full Foundation Diagnostic benefits.',
     programmePhase: 'Phase 1',
     currency: 'USD',
-    amount: 250,
+    amount: 75,
     displayOrder: 1,
-    isRecommended: false,
+    isRecommended: true,
+    startsOn: '2026-12-06',
+    endsOn: '2026-12-27',
     features: [
       'Structured Phase 1 application review',
       'Baseline investment-readiness diagnostic',
       'Eligibility screening across value-chain criteria',
       'Written diagnostic summary for the founding team',
+      'Online and in-person Call for Applications',
+      'Official invoice for Flutterwave or bank transfer',
+      'Early Bird window: 6 Dec 2026 to 27 Dec 2026',
     ],
   },
   {
-    slug: 'eight-week-online-bootcamp',
-    name: 'Eight-Week Online Bootcamp',
-    description: 'Phase 2 paid virtual bootcamp for the 400-SME cohort.',
-    programmePhase: 'Phase 2',
+    slug: 'minders-fee',
+    name: 'Minders Fee',
+    description: 'Call for Applications window after Early Bird closes.',
+    programmePhase: 'Phase 1',
     currency: 'USD',
-    amount: 750,
+    amount: 100,
     displayOrder: 2,
-    isRecommended: true,
+    isRecommended: false,
+    startsOn: '2026-12-27',
+    endsOn: '2027-01-11',
     features: [
-      'Eight-week structured online curriculum',
-      'Business model validation and value-chain optimisation',
-      'Financial modelling and bankable business planning',
-      'Investor pitch and due-diligence preparation',
-      'Market access, AGOA, and regulatory modules',
-      'End-of-bootcamp investment-readiness assessment',
+      'Structured Phase 1 application review',
+      'Baseline investment-readiness diagnostic',
+      'Eligibility screening across value-chain criteria',
+      'Written diagnostic summary for the founding team',
+      'Online and in-person Call for Applications',
+      'Official invoice for Flutterwave or bank transfer',
+      'Minders window: 27 Dec 2026 to 11 Jan 2027',
     ],
   },
   {
-    slug: 'investor-forum-pathway',
-    name: 'Investor Forum Pathway',
-    description: 'Bootcamp plus shortlist pathway toward the Botswana Pre-Investors Forum.',
-    programmePhase: 'Phase 3',
+    slug: 'regular-fee',
+    name: 'Regular Fee',
+    description: 'Call for Applications window after Minders closes.',
+    programmePhase: 'Phase 1',
     currency: 'USD',
-    amount: 1850,
+    amount: 150,
     displayOrder: 3,
     isRecommended: false,
+    startsOn: '2027-01-11',
+    endsOn: '2027-01-25',
     features: [
-      'Includes the eight-week online bootcamp',
-      'Priority consideration for Botswana forum shortlisting',
-      'Pitch-clinic preparation for investor meetings',
-      'Forum briefing pack (once dates are confirmed)',
-      'Excludes travel, visas, and onsite accommodation',
+      'Structured Phase 1 application review',
+      'Baseline investment-readiness diagnostic',
+      'Eligibility screening across value-chain criteria',
+      'Written diagnostic summary for the founding team',
+      'Online and in-person Call for Applications',
+      'Official invoice for Flutterwave or bank transfer',
+      'Regular window: 11 Jan 2027 to 25 Jan 2027',
     ],
   },
 ];
 
-async function hideQaCheckoutPlan() {
-  await execute(
-    `UPDATE aairi_fee_configurations
-     SET is_active = 0, is_published = 0, is_recommended = 0
-     WHERE slug = 'qa-checkout-test'`
-  );
+async function hideRetiredPlans() {
+  const conn = await getPool().getConnection();
+  try {
+    const deleted = await purge(conn);
+    if (deleted.length) {
+      console.log('Deleted retired plans:', deleted.map((row) => row.slug).join(', '));
+    }
+  } finally {
+    conn.release();
+  }
 }
 
 async function upsertPlan(plan) {
@@ -89,18 +102,19 @@ async function upsertPlan(plan) {
 
 async function main() {
   await initDB();
-  await hideQaCheckoutPlan();
+  await hideRetiredPlans();
   const saved = [];
   for (const plan of PLANS) {
     saved.push(await upsertPlan(plan));
   }
-  const recommended = saved.find((row) => row.slug === 'eight-week-online-bootcamp');
-  if (recommended) await repos.setRecommended(recommended.id);
+  const current = repos.resolveCurrentPlan(saved);
+  if (current) await repos.setRecommended(current.id);
   const published = await repos.listPublishedPlans();
   console.log(
-    'Published plans:',
-    published.map((row) => `${row.slug} ${row.currency} ${row.amount}`).join('; ')
+    'Published Call for Applications windows:',
+    published.map((row) => `${row.slug} ${row.currency} ${row.amount} ${row.starts_on}–${row.ends_on}`).join('; ')
   );
+  console.log('Current window:', current ? `${current.slug} ${current.currency} ${current.amount}` : 'none');
 }
 
 main()

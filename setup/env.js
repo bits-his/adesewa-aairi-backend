@@ -92,7 +92,7 @@ const env = {
     const flutterwaveFlag = envFlag('FLUTTERWAVE_ENABLED');
     const bankFlag = envFlag('BANK_TRANSFER_ENABLED');
     const paymentsFlag = envFlag('PAYMENTS_ENABLED');
-    const flutterwaveEnabled = flutterwave.usable;
+    const flutterwaveEnabled = Boolean(flutterwave.usable && flutterwaveFlag !== false);
     const bankTransferEnabled = bankFlag !== false;
     return {
       enabled: paymentsFlag === true || flutterwaveEnabled || bankTransferEnabled,
@@ -102,7 +102,10 @@ const env = {
       flutterwaveKeyKind: flutterwave.kind,
       flutterwaveConfigMessage: flutterwave.message,
       flutterwaveWebhookSecret: String(process.env.FLUTTERWAVE_WEBHOOK_SECRET || '').trim(),
-      flutterwaveBaseUrl: (process.env.FLUTTERWAVE_BASE_URL || 'https://api.flutterwave.com').replace(/\/+$/, ''),
+      flutterwaveBaseUrl: String(process.env.FLUTTERWAVE_BASE_URL || 'https://api.flutterwave.com')
+        .trim()
+        .replace(/\/+$/, '')
+        .replace(/\/v3$/i, ''),
       publicSiteUrl: (process.env.AAIRI_PUBLIC_URL || 'http://localhost:5173').replace(/\/+$/, ''),
       maxUploadMb: Math.max(1, Number(process.env.PAYMENT_MAX_UPLOAD_MB) || 5),
       uploadDir: process.env.PAYMENT_UPLOAD_DIR || '',
@@ -112,7 +115,7 @@ const env = {
     storageProvider: (process.env.CMS_STORAGE_PROVIDER || 'local').toLowerCase(),
     localDir: process.env.CMS_LOCAL_DIR || path.resolve(__dirname, '../uploads/cms'),
     publicBaseUrl: process.env.CMS_PUBLIC_BASE_URL || '',
-    maxUploadBytes: Math.max(1, Number(process.env.CMS_MAX_UPLOAD_MB) || 15) * 1024 * 1024,
+    maxUploadBytes: Math.max(1, Number(process.env.CMS_MAX_UPLOAD_MB) || 80) * 1024 * 1024,
     jobSecret: process.env.CMS_JOB_SECRET || '',
     s3: {
       region: process.env.CMS_S3_REGION || 'auto',
