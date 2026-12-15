@@ -1,8 +1,20 @@
 const contentService = require('../services/content/contentService');
 const mediaRepository = require('../repositories/mediaRepository');
+const contentRepository = require('../repositories/contentRepository');
 const storageService = require('../services/content/storageService');
 const { sendSuccess, sendError } = require('../utils/response');
 const env = require('../setup/env');
+
+function mapGallery(attachments) {
+  return (attachments || [])
+    .filter((item) => item.usageType === 'gallery')
+    .map((item) => ({
+      id: item.assetId,
+      url: `/api/v1/cms-assets/${item.assetId}`,
+      alt: item.altText || item.originalFilename,
+      caption: item.caption || item.altText || '',
+    }));
+}
 
 function mapPublicItem(item) {
   return {
@@ -25,6 +37,14 @@ function mapPublicItem(item) {
   };
 }
 
+async function decorateListItem(item) {
+  const mapped = mapPublicItem(item);
+  if (item.contentType === 'gallery' && !mapped.gallery.length) {
+    mapped.gallery = mapGallery(await contentRepository.listContentMedia(item.id));
+  }
+  return mapped;
+}
+
 async function list(req, res, next) {
   try {
     const data = await contentService.listPublic({
@@ -38,7 +58,7 @@ async function list(req, res, next) {
     });
     return sendSuccess(res, 200, {
       ...data,
-      items: data.items.map(mapPublicItem),
+      items: await Promise.all(data.items.map(decorateListItem)),
     });
   } catch (err) {
     return next(err);
@@ -108,7 +128,8 @@ async function asset(req, res, next) {
   try {
     const media = await mediaRepository.findById(Number(req.params.id));
     if (!media) return sendError(res, 404, 'NOT_FOUND', 'Asset was not found.');
-    if (media.visibility !== 'public' && !req.admin) {
+    const publishedUse = media.visibility !== 'public' ? await mediaRepository.isUsedByPublishedContent(media.id) : true;
+    if (media.visibility !== 'public' && !publishedUse && !req.admin) {
       return sendError(res, 404, 'NOT_FOUND', 'Asset was not found.');
     }
     const remoteUrl = storageService.publicUrlFor(media);

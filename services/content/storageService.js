@@ -123,6 +123,9 @@ async function readLocal(storageKey) {
 }
 
 async function readStored(asset) {
+  const mediaRepository = require('../../repositories/mediaRepository');
+  const blob = await mediaRepository.getBlob(asset.id);
+  if (blob) return Buffer.isBuffer(blob) ? blob : Buffer.from(blob);
   const providerName = asset.storageProvider || asset.storage_provider;
   const key = asset.storageKey || asset.storage_key;
   if (providerName === 's3' || providerName === 'r2') {

@@ -70,6 +70,7 @@ async function publicDecorate(content) {
       id: item.assetId,
       url: `/api/v1/cms-assets/${item.assetId}`,
       alt: item.altText || item.originalFilename,
+      caption: item.caption || item.altText || '',
     }));
   const videoFile = attachments.find((item) => item.usageType === 'video');
   const documentFile = attachments.find((item) => item.usageType === 'document');
@@ -212,9 +213,6 @@ async function saveDraft(admin, payload, existingId) {
     mediaLinks.push({ assetId: documentAssetId, usageType: 'document', sortOrder: 0 });
   }
   await contentRepository.replaceContentMedia(content.id, mediaLinks);
-  for (const link of mediaLinks) {
-    await mediaRepository.setVisibility(link.assetId, 'public');
-  }
 
   const revision = await contentRepository.createRevision({
     contentId: content.id,
@@ -272,7 +270,14 @@ async function transition(admin, id, nextStatus, action, extra = {}) {
     const revisionId = content.draftRevisionId || content.publishedRevisionId;
     if (!revisionId) throw fail(422, 'NO_REVISION', 'Save a draft before publishing.');
     await contentRepository.setRevisions(content.id, { publishedRevisionId: revisionId });
-    if (content.featuredImageId) await mediaRepository.setVisibility(content.featuredImageId, 'public');
+    const attachments = await contentRepository.listContentMedia(content.id);
+    const assetIds = [
+      content.featuredImageId,
+      ...attachments.map((item) => item.assetId),
+    ].filter(Boolean);
+    for (const assetId of [...new Set(assetIds)]) {
+      await mediaRepository.setVisibility(assetId, 'public');
+    }
   }
   if (['unpublished', 'archived', 'trashed'].includes(nextStatus) && content.isFeatured) {
     await execute('UPDATE aairi_contents SET is_featured = 0 WHERE id = ?', [content.id]);
@@ -423,7 +428,7 @@ async function publishDue() {
 
 async function uploadMedia(admin, file, meta = {}) {
   if (!(admin.permissions || []).includes('media.upload')) throw fail(403, 'FORBIDDEN', 'You cannot upload media.');
-  const visibility = meta.visibility === 'private' ? 'private' : 'public';
+  const visibility = meta.visibility === 'public' ? 'public' : 'private';
   const stored = await storageService.putObject({
     buffer: file.buffer,
     originalName: file.originalname,
@@ -442,6 +447,11 @@ async function uploadMedia(admin, file, meta = {}) {
     visibility,
     uploadedBy: admin.id,
   });
+  try {
+    await mediaRepository.saveBlob(id, file.buffer);
+  } catch (err) {
+    console.error('CMS media blob persist failed:', err.message);
+  }
   await adminAuditRepository.create({
     actorId: admin.id,
     action: 'media.upload',
