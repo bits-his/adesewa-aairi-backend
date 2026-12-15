@@ -35,6 +35,19 @@ function toPublic(item) {
 
 async function ensureSeeded() {
   await partnerRepository.seedIfEmpty();
+  await partnerRepository.syncMissingFromCatalog();
+}
+
+async function listCatalog() {
+  await ensureSeeded();
+  const all = await partnerRepository.listAll();
+  const directory = all.filter((item) => !item.isHidden && item.showInDirectory).map(toPublic);
+  const about = all.filter((item) => !item.isHidden && item.featuredOnAbout).map(toPublic);
+  const categoryCounts = {};
+  all.forEach((item) => {
+    categoryCounts[item.category] = (categoryCounts[item.category] || 0) + 1;
+  });
+  return { directory, about, categoryCounts, total: all.length };
 }
 
 async function listAdmin() {
@@ -98,6 +111,7 @@ module.exports = {
   listAdmin,
   listDirectory,
   listAbout,
+  listCatalog,
   create,
   update,
   hide,

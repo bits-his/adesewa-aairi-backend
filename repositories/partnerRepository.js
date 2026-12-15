@@ -132,26 +132,42 @@ async function reorder(ids) {
   return listAll();
 }
 
+function seedPayload(item) {
+  return {
+    slug: item.slug,
+    name: item.name,
+    role: item.role,
+    category: item.category,
+    description: item.description,
+    website: item.website,
+    logoPath: item.logoPath,
+    photoPath: item.photoPath,
+    status: item.status,
+    isHidden: item.isHidden,
+    showInDirectory: item.showInDirectory,
+    featuredOnAbout: item.featuredOnAbout,
+    sortOrder: item.sortOrder,
+    profile: item.profile || null,
+  };
+}
+
 async function seedIfEmpty() {
   if ((await count()) > 0) return;
   for (const item of seed) {
-    await create({
-      slug: item.slug,
-      name: item.name,
-      role: item.role,
-      category: item.category,
-      description: item.description,
-      website: item.website,
-      logoPath: item.logoPath,
-      photoPath: item.photoPath,
-      status: item.status,
-      isHidden: item.isHidden,
-      showInDirectory: item.showInDirectory,
-      featuredOnAbout: item.featuredOnAbout,
-      sortOrder: item.sortOrder,
-      profile: item.profile || null,
-    });
+    await create(seedPayload(item));
   }
+}
+
+async function syncMissingFromCatalog() {
+  const existing = await listAll();
+  const slugs = new Set(existing.map((item) => item.slug));
+  let inserted = 0;
+  for (const item of seed) {
+    if (slugs.has(item.slug)) continue;
+    await create(seedPayload(item));
+    inserted += 1;
+  }
+  return inserted;
 }
 
 module.exports = {
@@ -165,4 +181,5 @@ module.exports = {
   setHidden,
   reorder,
   seedIfEmpty,
+  syncMissingFromCatalog,
 };
