@@ -9,6 +9,7 @@ const auditController = require('../../controllers/admin/auditController');
 const settingsController = require('../../controllers/admin/settingsController');
 const dashboardController = require('../../controllers/admin/dashboardController');
 const operationsController = require('../../controllers/admin/operationsController');
+const partnerAdminController = require('../../controllers/admin/partnerAdminController');
 
 const router = express.Router();
 
@@ -42,6 +43,12 @@ router.post(
 );
 router.get('/investors', authenticate, authorize('investors.read'), operationsController.listInvestors);
 router.get('/sponsorships', authenticate, authorize('sponsorships.read'), operationsController.listSponsorships);
+
+router.get('/partners', authenticate, authorize('partners.read'), partnerAdminController.list);
+router.post('/partners', authenticate, authorize('partners.manage'), partnerAdminController.create);
+router.patch('/partners/reorder', authenticate, authorize('partners.manage'), partnerAdminController.reorder);
+router.patch('/partners/:id', authenticate, authorize('partners.manage'), partnerAdminController.update);
+router.post('/partners/:id/hide', authenticate, authorize('partners.manage'), partnerAdminController.hide);
 
 router.get('/users', authenticate, authorize('users.manage'), userController.listUsers);
 router.post('/users/invite', authenticate, authorize('users.manage'), userController.invite);

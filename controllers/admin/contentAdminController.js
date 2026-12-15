@@ -36,18 +36,21 @@ const draftSchema = z.object({
       videoAssetId: optionalPositiveInt,
       documentNote: z.string().max(500).optional().or(z.literal('')),
       documentAssetId: optionalPositiveInt,
-      galleryImageIds: z.array(z.number().int().positive()).max(19).optional(),
+      galleryImageIds: z.array(z.coerce.number().int().positive()).max(20).optional(),
     })
     .passthrough()
     .optional(),
   featuredImageId: optionalPositiveInt,
-  isFeatured: z.boolean().optional(),
-  featuredOrder: z.number().int().optional(),
-  homepageVisible: z.boolean().optional(),
-  searchVisible: z.boolean().optional(),
+  isFeatured: z.coerce.boolean().optional(),
+  featuredOrder: z.coerce.number().int().optional(),
+  homepageVisible: z.coerce.boolean().optional(),
+  searchVisible: z.coerce.boolean().optional(),
   programmeCycle: z.string().max(40).optional().nullable().or(z.literal('')),
   scheduledAt: z.preprocess((value) => (value === '' ? null : value), z.string().optional().nullable()),
-  rowVersion: z.number().int().optional(),
+  rowVersion: z.preprocess(
+    (value) => (value === '' || value === null || value === undefined ? undefined : value),
+    z.coerce.number().int().optional(),
+  ),
 });
 
 function handle(err, next) {

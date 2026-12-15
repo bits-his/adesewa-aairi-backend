@@ -6,10 +6,11 @@ const paymentRepos = require('../repositories/paymentRepositories');
 const paymentService = require('./payments/paymentService');
 const { createWithUniqueReference } = require('./referenceService');
 const { hashIp } = require('../utils/codeGenerator');
+const { notifyStaff } = require('./enquiryNotifyService');
 
 async function createAairiContactEnquiry(data, clientIp) {
   const ipHash = hashIp(clientIp);
-  return createWithUniqueReference({
+  const created = await createWithUniqueReference({
     prefix: 'ENQ',
     insertFn: (enquiryCode) =>
       aairiContactRepository.create({
@@ -22,11 +23,24 @@ async function createAairiContactEnquiry(data, clientIp) {
         ipHash,
       }),
   });
+  await notifyStaff({
+    title: `New ${data.category} enquiry`,
+    reference: created.enquiryCode,
+    replyTo: data.email,
+    fields: {
+      Name: data.fullName,
+      Organisation: data.organisation,
+      Email: data.email,
+      Category: data.category,
+      Message: data.message,
+    },
+  });
+  return created;
 }
 
 async function createSponsorshipEnquiry(data, clientIp) {
   const ipHash = hashIp(clientIp);
-  return createWithUniqueReference({
+  const created = await createWithUniqueReference({
     prefix: 'SPN',
     insertFn: (sponsorshipCode) =>
       aairiSponsorshipRepository.create({
@@ -40,10 +54,33 @@ async function createSponsorshipEnquiry(data, clientIp) {
         ipHash,
       }),
   });
+  await aairiContactRepository.create({
+    enquiryCode: created.sponsorshipCode,
+    fullName: data.fullName,
+    organisation: data.organisation,
+    email: data.email,
+    category: 'Sponsorship',
+    message: `Focus: ${data.focusArea}\nProspectus requested: ${data.requestProspectus !== false ? 'Yes' : 'No'}\n\n${data.message}`,
+    ipHash,
+  }).catch((err) => console.error('[enquiries] could not mirror sponsorship into Enquiries:', err.message));
+  await notifyStaff({
+    title: 'New sponsorship enquiry',
+    reference: created.sponsorshipCode,
+    replyTo: data.email,
+    fields: {
+      Name: data.fullName,
+      Organisation: data.organisation,
+      Email: data.email,
+      'Focus area': data.focusArea,
+      Prospectus: data.requestProspectus !== false ? 'Yes' : 'No',
+      Message: data.message,
+    },
+  });
+  return created;
 }
 
 async function createInvestorInterest(data) {
-  return createWithUniqueReference({
+  const created = await createWithUniqueReference({
     prefix: 'INV',
     insertFn: (registrationCode) =>
       aairiInvestorRepository.create({
@@ -60,6 +97,40 @@ async function createInvestorInterest(data) {
         notes: data.notes || null,
       }),
   });
+  await aairiContactRepository.create({
+    enquiryCode: created.registrationCode,
+    fullName: data.fullName,
+    organisation: data.organisation,
+    email: data.email,
+    category: 'Investor enquiry',
+    message: [
+      data.role ? `Role: ${data.role}` : null,
+      data.phone ? `Phone: ${data.phone}` : null,
+      `Investor type: ${data.investorType}`,
+      `Forum interest: ${data.forumInterest}`,
+      data.focusValueChains?.length ? `Value chains: ${data.focusValueChains.join(', ')}` : null,
+      data.ticketSizeRange ? `Ticket size: ${data.ticketSizeRange}` : null,
+      data.notes ? `\n${data.notes}` : null,
+    ]
+      .filter(Boolean)
+      .join('\n'),
+  }).catch((err) => console.error('[enquiries] could not mirror investor interest into Enquiries:', err.message));
+  await notifyStaff({
+    title: 'New investor interest',
+    reference: created.registrationCode,
+    replyTo: data.email,
+    fields: {
+      Name: data.fullName,
+      Organisation: data.organisation,
+      Role: data.role,
+      Email: data.email,
+      Phone: data.phone,
+      'Investor type': data.investorType,
+      Forum: data.forumInterest,
+      Notes: data.notes,
+    },
+  });
+  return created;
 }
 
 async function createApplication(payload) {

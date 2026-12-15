@@ -121,11 +121,14 @@ async function saveDraft(admin, payload, existingId) {
   const bodyJson = sanitizeBody(payload.bodyJson);
   const bodyHtml = bodyToHtml(bodyJson);
   const payloadJson = { ...(payload.payload || {}) };
-  const featuredImageId = payload.featuredImageId || null;
+  let featuredImageId = payload.featuredImageId || null;
   const galleryImageIds = [...new Set((payloadJson.galleryImageIds || []).map(Number).filter(Boolean))]
     .filter((id) => id !== featuredImageId)
-    .slice(0, 19);
-  payloadJson.galleryImageIds = galleryImageIds;
+    .slice(0, featuredImageId ? 19 : 20);
+  if (!featuredImageId && galleryImageIds.length && payload.contentType === 'gallery') {
+    featuredImageId = galleryImageIds.shift();
+  }
+  payloadJson.galleryImageIds = galleryImageIds.slice(0, 19);
 
   const videoAssetId = payloadJson.videoAssetId || null;
   const documentAssetId = payloadJson.documentAssetId || null;
@@ -149,7 +152,11 @@ async function saveDraft(admin, payload, existingId) {
     if (!content) throw fail(404, 'NOT_FOUND', 'Content was not found.');
     if (!canEdit(admin, content)) throw fail(403, 'FORBIDDEN', 'You cannot edit this content.');
     if (content.status === 'trashed') throw fail(409, 'TRASHED', 'Restore this item before editing.');
-    if (Number(payload.rowVersion) !== Number(content.rowVersion)) {
+    if (
+      payload.rowVersion !== undefined &&
+      payload.rowVersion !== null &&
+      Number(payload.rowVersion) !== Number(content.rowVersion)
+    ) {
       throw fail(409, 'VERSION_CONFLICT', 'This content was updated by someone else. Reload and try again.');
     }
     if (slug !== content.slug && content.status === 'published') {
@@ -160,7 +167,7 @@ async function saveDraft(admin, payload, existingId) {
       slug,
       contentType: payload.contentType,
       categoryId: payload.categoryId,
-      featuredImageId: payload.featuredImageId,
+      featuredImageId,
       isFeatured: payload.isFeatured,
       featuredOrder: payload.featuredOrder,
       homepageVisible: payload.homepageVisible,
@@ -180,7 +187,7 @@ async function saveDraft(admin, payload, existingId) {
       categoryId: payload.categoryId,
       authorId: admin.id,
       status: 'draft',
-      featuredImageId: payload.featuredImageId,
+      featuredImageId,
       isFeatured: payload.isFeatured,
       featuredOrder: payload.featuredOrder,
       homepageVisible: payload.homepageVisible,
