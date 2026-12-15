@@ -481,7 +481,7 @@ async function contentStats(properties, from, to) {
     `SELECT s.property, s.content_id, s.views, s.unique_views, s.likes, s.downloads, s.duration_ms, s.last_activity_at,
             c.title, c.content_type, c.status, c.published_at, c.slug
      FROM analytics_content_stats s
-     LEFT JOIN aairi_content c ON c.id = s.content_id
+     LEFT JOIN aairi_contents c ON c.id = s.content_id
      WHERE s.property IN (${inList(properties)})
      ORDER BY s.views DESC
      LIMIT 100`,
