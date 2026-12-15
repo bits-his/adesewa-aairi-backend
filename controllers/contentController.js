@@ -111,18 +111,24 @@ async function asset(req, res, next) {
     if (media.visibility !== 'public' && !req.admin) {
       return sendError(res, 404, 'NOT_FOUND', 'Asset was not found.');
     }
-    if (media.storageProvider === 'local') {
-      const buffer = await storageService.readLocal(media.storageKey);
-      res.setHeader('Content-Type', media.mimeType);
-      res.setHeader('Cache-Control', media.visibility === 'public' ? 'public, max-age=86400' : 'private, no-store');
-      if (!String(media.mimeType || '').startsWith('image/')) {
-        res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(media.originalFilename || 'download')}"`);
-      }
-      return res.send(buffer);
+    const remoteUrl = storageService.publicUrlFor(media);
+    if (
+      remoteUrl &&
+      (media.storageProvider === 's3' || media.storageProvider === 'r2') &&
+      (remoteUrl.startsWith('http://') || remoteUrl.startsWith('https://'))
+    ) {
+      return res.redirect(remoteUrl);
     }
-    const url = storageService.publicUrlFor(media);
-    if (!url) return sendError(res, 404, 'NOT_FOUND', 'Asset was not found.');
-    return res.redirect(url);
+    const buffer = await storageService.readStored(media);
+    res.removeHeader('Content-Security-Policy');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    res.setHeader('Content-Type', media.mimeType || 'application/octet-stream');
+    res.setHeader('Cache-Control', media.visibility === 'public' ? 'public, max-age=86400' : 'private, no-store');
+    if (!String(media.mimeType || '').startsWith('image/')) {
+      const safeName = String(media.originalFilename || 'download').replace(/["\r\n]/g, '');
+      res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(safeName)}"`);
+    }
+    return res.send(buffer);
   } catch (err) {
     if (err.statusCode) return sendError(res, err.statusCode, err.code, err.message);
     return next(err);

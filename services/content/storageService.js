@@ -109,7 +109,38 @@ async function readLocal(storageKey) {
     error.statusCode = 400;
     throw error;
   }
-  return fs.readFile(resolved);
+  try {
+    return await fs.readFile(resolved);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') {
+      const error = new Error('Asset file was not found.');
+      error.statusCode = 404;
+      error.code = 'NOT_FOUND';
+      throw error;
+    }
+    throw err;
+  }
+}
+
+async function readStored(asset) {
+  const providerName = asset.storageProvider || asset.storage_provider;
+  const key = asset.storageKey || asset.storage_key;
+  if (providerName === 's3' || providerName === 'r2') {
+    const { S3Client, GetObjectCommand } = require('@aws-sdk/client-s3');
+    const client = new S3Client({
+      region: env.cms.s3.region,
+      endpoint: env.cms.s3.endpoint || undefined,
+      credentials: {
+        accessKeyId: env.cms.s3.accessKeyId,
+        secretAccessKey: env.cms.s3.secretAccessKey,
+      },
+    });
+    const out = await client.send(new GetObjectCommand({ Bucket: env.cms.s3.bucket, Key: key }));
+    const chunks = [];
+    for await (const chunk of out.Body) chunks.push(chunk);
+    return Buffer.concat(chunks);
+  }
+  return readLocal(key);
 }
 
 module.exports = {
@@ -117,4 +148,5 @@ module.exports = {
   putObject,
   publicUrlFor,
   readLocal,
+  readStored,
 };
