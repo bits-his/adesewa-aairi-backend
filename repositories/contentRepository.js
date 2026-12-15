@@ -86,7 +86,7 @@ async function createContent(data) {
 }
 
 async function updateContent(id, data) {
-  await execute(
+  const [result] = await execute(
     `UPDATE aairi_contents SET
        title = ?, slug = ?, content_type = ?, category_id = ?, featured_image_id = ?,
        is_featured = ?, featured_order = ?, homepage_visible = ?, search_visible = ?,
@@ -108,6 +108,12 @@ async function updateContent(id, data) {
       data.rowVersion,
     ]
   );
+  if (!result.affectedRows) {
+    const error = new Error('This content was updated by someone else. Reload and try again.');
+    error.statusCode = 409;
+    error.code = 'VERSION_CONFLICT';
+    throw error;
+  }
 }
 
 async function setRevisions(id, { draftRevisionId, publishedRevisionId }) {

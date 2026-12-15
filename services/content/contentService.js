@@ -11,7 +11,7 @@ const TRANSITIONS = {
   draft: ['pending_review', 'scheduled', 'published', 'trashed'],
   pending_review: ['draft', 'published', 'scheduled', 'trashed'],
   scheduled: ['draft', 'published', 'trashed'],
-  published: ['unpublished', 'archived', 'trashed'],
+  published: ['published', 'unpublished', 'archived', 'trashed'],
   unpublished: ['draft', 'published', 'archived', 'trashed'],
   archived: ['draft', 'trashed'],
   trashed: ['draft'],
@@ -241,6 +241,7 @@ async function saveDraft(admin, payload, existingId) {
 async function transition(admin, id, nextStatus, action, extra = {}) {
   const content = await contentRepository.findById(id);
   if (!content) throw fail(404, 'NOT_FOUND', 'Content was not found.');
+  const republish = content.status === 'published' && nextStatus === 'published';
   const allowed = TRANSITIONS[content.status] || [];
   if (!allowed.includes(nextStatus)) {
     throw fail(409, 'INVALID_TRANSITION', `Cannot move from ${content.status} to ${nextStatus}.`);
@@ -276,27 +277,32 @@ async function transition(admin, id, nextStatus, action, extra = {}) {
   if (['unpublished', 'archived', 'trashed'].includes(nextStatus) && content.isFeatured) {
     await execute('UPDATE aairi_contents SET is_featured = 0 WHERE id = ?', [content.id]);
   }
-  await contentRepository.setStatus(content.id, {
-    status: nextStatus,
-    publishedAt: nextStatus === 'published' ? new Date() : nextStatus === 'unpublished' ? content.publishedAt : null,
-    scheduledAt: nextStatus === 'scheduled' ? extra.scheduledAt || content.scheduledAt : null,
-    deletedAt: nextStatus === 'trashed' ? new Date() : null,
-  });
+  if (republish) {
+    await execute('UPDATE aairi_contents SET row_version = row_version + 1 WHERE id = ?', [content.id]);
+  } else {
+    await contentRepository.setStatus(content.id, {
+      status: nextStatus,
+      publishedAt: nextStatus === 'published' ? new Date() : nextStatus === 'unpublished' ? content.publishedAt : null,
+      scheduledAt: nextStatus === 'scheduled' ? extra.scheduledAt || content.scheduledAt : null,
+      deletedAt: nextStatus === 'trashed' ? new Date() : null,
+    });
+  }
+  const historyAction = republish ? 'republish' : action;
   await contentRepository.addHistory({
     contentId: content.id,
     previousStatus: content.status,
     newStatus: nextStatus,
     revisionId: content.draftRevisionId,
     actorId: admin.id,
-    action,
+    action: historyAction,
     reason: extra.reason,
   });
   await adminAuditRepository.create({
     actorId: admin.id,
-    action: `content.${action}`,
+    action: `content.${historyAction}`,
     resourceType: 'aairi_content',
     resourceId: content.id,
-    summary: { from: content.status, to: nextStatus },
+    summary: { from: content.status, to: nextStatus, republish },
   });
   return contentRepository.findById(content.id);
 }
