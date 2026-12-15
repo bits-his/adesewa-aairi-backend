@@ -33,6 +33,7 @@ router.post('/auth/activate', authController.activate);
 router.get('/auth/me', authenticate, authController.me);
 router.get('/dashboard/overview', authenticate, dashboardController.overview);
 
+router.get('/applications/export', authenticate, authorize('applications.export'), operationsController.exportApplications);
 router.get('/applications', authenticate, authorize('applications.read'), operationsController.listApplications);
 router.get('/applications/:id', authenticate, authorize('applications.read'), operationsController.getApplication);
 router.patch(
@@ -47,6 +48,8 @@ router.post(
   authorize('applications.notes'),
   operationsController.addApplicationNote
 );
+router.get('/enquiries/export', authenticate, authorize('enquiries.read'), operationsController.exportEnquiries);
+router.patch('/enquiries/bulk-status', authenticate, authorize('enquiries.read'), operationsController.bulkEnquiryStatus);
 router.get('/enquiries', authenticate, authorize('enquiries.read'), operationsController.listEnquiries);
 router.get('/enquiries/:id', authenticate, authorize('enquiries.read'), operationsController.getEnquiry);
 router.patch(
@@ -61,7 +64,10 @@ router.post(
   authorize('enquiries.read'),
   operationsController.replyEnquiry
 );
+router.post('/notifications/retry', authenticate, operationsController.retryStaffNotification);
+router.get('/investors/export', authenticate, authorize('investors.read'), operationsController.exportInvestors);
 router.get('/investors', authenticate, authorize('investors.read'), operationsController.listInvestors);
+router.get('/sponsorships/export', authenticate, authorize('sponsorships.read'), operationsController.exportSponsorships);
 router.get('/sponsorships', authenticate, authorize('sponsorships.read'), operationsController.listSponsorships);
 
 router.get('/partners', authenticate, authorize('partners.read'), partnerAdminController.list);

@@ -1,4 +1,5 @@
 const { execute } = require('../setup/db');
+const { parseTableQuery, applyDateRange, tableResult } = require('../utils/tableQuery');
 
 async function create({
   sponsorshipCode,
@@ -43,23 +44,39 @@ async function create({
   };
 }
 
-async function list({ search, page = 1, pageSize = 20 } = {}) {
-  const limit = Math.min(Math.max(Number(pageSize) || 20, 1), 100);
-  const offset = (Math.max(Number(page) || 1, 1) - 1) * limit;
+async function list(raw = {}) {
+  const query = parseTableQuery(raw, {
+    sortMap: {
+      created_at: 'created_at',
+      sponsorship_code: 'sponsorship_code',
+      full_name: 'full_name',
+      email: 'email',
+      organisation: 'organisation',
+      focus_area: 'focus_area',
+    },
+  });
   const where = [];
   const params = [];
-  if (search) {
-    where.push('(sponsorship_code LIKE ? OR full_name LIKE ? OR email LIKE ? OR organisation LIKE ?)');
-    params.push(`%${search}%`, `%${search}%`, `%${search}%`, `%${search}%`);
+  if (query.like) {
+    where.push('(sponsorship_code LIKE ? OR full_name LIKE ? OR email LIKE ? OR organisation LIKE ? OR focus_area LIKE ?)');
+    params.push(query.like, query.like, query.like, query.like, query.like);
   }
+  applyDateRange(where, params, 'created_at', query.from, query.to);
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
   const [countRows] = await execute(`SELECT COUNT(*) AS total FROM aairi_sponsorship_enquiries ${whereSql}`, params);
+  const pageSize = raw.exportAll ? Math.min(Number(countRows[0].total) || 0, 5000) || query.pageSize : query.pageSize;
   const [rows] = await execute(
     `SELECT id, sponsorship_code, full_name, organisation, email, focus_area, request_prospectus, message, created_at
-     FROM aairi_sponsorship_enquiries ${whereSql} ORDER BY created_at DESC LIMIT ${limit} OFFSET ${offset}`,
+     FROM aairi_sponsorship_enquiries ${whereSql} ORDER BY ${query.sortCol} ${query.sortOrder}
+     LIMIT ${pageSize} OFFSET ${raw.exportAll ? 0 : query.offset}`,
     params
   );
-  return { items: rows, total: Number(countRows[0].total), page: Math.max(Number(page) || 1, 1), pageSize: limit };
+  return tableResult({
+    items: rows,
+    total: countRows[0].total,
+    query,
+    appliedFilters: { search: query.search, from: query.from, to: query.to },
+  });
 }
 
 module.exports = {

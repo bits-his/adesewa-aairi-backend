@@ -19,6 +19,11 @@ function notifyTo() {
   return fallbackTo();
 }
 
+function enquirySubject(organisation, formType) {
+  const tag = organisation === 'acl' ? 'ACL' : 'AAIRI';
+  return `[${tag}] New Contact Inquiry – ${formType || 'Enquiry'}`;
+}
+
 function rowsFromFields(fields) {
   return Object.entries(fields || {})
     .filter(([, value]) => value !== undefined && value !== null && String(value).trim() !== '')
@@ -74,7 +79,7 @@ async function dispatch({ organisation = 'aairi', eventType, reference, to, subj
   }
   const rows = rowsFromFields(fields);
   const text = `${heading}\n\n${intro}\n\n${textFromRows(rows)}\n`;
-  const html = mailService.wrapHtml({ heading, intro, rows, footer: footerHtml || '' });
+  const html = mailService.wrapHtml({ organisation, heading, intro, rows, footer: footerHtml || '' });
   if (!mailService.isConfigured()) {
     console.warn(`[mail] ${reference}: not emailed to ${to} (set SMTP_HOST and MAIL_FROM)`);
     await logNotification({ organisation, eventType, reference, to, subject, status: 'skipped', error: 'not_configured' });
@@ -99,15 +104,15 @@ async function notifyStaff({ title, reference, fields, replyTo, organisation = '
     eventType: `enquiry:${reference}`,
     reference,
     to,
-    subject: `New ${formType || title} — ${organisation === 'acl' ? 'ACL' : 'AAIRI'} Website`,
+    subject: enquirySubject(organisation, formType || title),
     heading: title,
-    intro: `A new ${String(formType || 'enquiry').toLowerCase()} has been submitted through the ${site}. A copy is stored in the administration dashboard.`,
+    intro: `A new ${String(formType || 'enquiry').toLowerCase()} has been submitted through the ${site}. Website: ${site}. Form type: ${formType || title}.`,
     fields: {
       ...fields,
       'Submission date': new Date().toISOString(),
       'Reference ID': reference,
     },
-    footerHtml: 'A copy of this submission has also been saved in the administrative dashboard.',
+    footerHtml: `A copy of this submission has also been saved in the administrative dashboard.<br /><br /><a href="${adminLoginLink()}">Open administration dashboard</a>`,
     replyTo,
   });
 }
@@ -162,10 +167,10 @@ async function notifyApplication({
     eventType: `application_submitted:${reference}`,
     reference,
     to,
-    subject: 'New AAIRI Application Received — Action Required',
-    heading: 'New AAIRI application received',
+    subject: 'New AAIRI Programme Application Received',
+    heading: 'New AAIRI programme application received',
     intro:
-      'A new application has been successfully submitted through the AAIRI website. A new applicant requires administrative review. For security reasons, the complete application information is not included in this email.',
+      'A new applicant has successfully submitted an application. Administrative review is required. For security reasons, the complete application and supporting documents are not included in this email.',
     fields: {
       'Applicant name': applicantName,
       'Application reference': reference,
@@ -194,6 +199,111 @@ async function notifyPayment({ eventType, reference, subject, intro, fields }) {
   });
 }
 
+async function findLatestNotification(reference) {
+  try {
+    const [rows] = await execute(
+      `SELECT id, event_type, reference_code, recipient, subject, status, error_message, created_at
+       FROM aairi_notification_log
+       WHERE reference_code = ?
+       ORDER BY id DESC
+       LIMIT 8`,
+      [reference]
+    );
+    return rows;
+  } catch {
+    return [];
+  }
+}
+
+async function mapNotifications(references) {
+  const unique = [...new Set((references || []).filter(Boolean))];
+  if (!unique.length) return {};
+  try {
+    const [rows] = await execute(
+      `SELECT id, event_type, reference_code, status, error_message, created_at, subject
+       FROM aairi_notification_log
+       WHERE reference_code IN (${unique.map(() => '?').join(',')})
+       ORDER BY id ASC`,
+      unique
+    );
+    const map = {};
+    for (const row of rows) {
+      map[row.reference_code] = row;
+    }
+    return map;
+  } catch {
+    return {};
+  }
+}
+
+async function retryNotification({ eventType, reference }) {
+  const existing = await alreadySent(eventType, reference);
+  if (existing && existing.status === 'sent') {
+    return { retried: false, reason: 'already_sent', notification: existing };
+  }
+
+  if (String(eventType).startsWith('enquiry:')) {
+    const aairiContactRepository = require('../repositories/aairiContactRepository');
+    const enquiry = await aairiContactRepository.findByCode(reference);
+    if (!enquiry) {
+      const err = new Error('Enquiry was not found.');
+      err.statusCode = 404;
+      err.code = 'NOT_FOUND';
+      throw err;
+    }
+    const organisation = String(enquiry.enquiry_code || '').startsWith('ACL') ? 'acl' : 'aairi';
+    const result = await notifyStaff({
+      organisation,
+      formType: enquiry.category,
+      title: `New ${enquiry.category}`,
+      reference: enquiry.enquiry_code,
+      replyTo: enquiry.email,
+      fields: {
+        'Full name': enquiry.full_name,
+        Organisation: enquiry.organisation,
+        'Email address': enquiry.email,
+        Category: enquiry.category,
+        Message: enquiry.message,
+      },
+    });
+    return { retried: true, ...result };
+  }
+
+  if (String(eventType).startsWith('application_submitted:')) {
+    const aairiApplicationRepository = require('../repositories/aairiApplicationRepository');
+    const application = await aairiApplicationRepository.findByReference(reference);
+    if (!application) {
+      const err = new Error('Application was not found.');
+      err.statusCode = 404;
+      err.code = 'NOT_FOUND';
+      throw err;
+    }
+    const payload = application.payload || {};
+    const result = await notifyApplication({
+      reference: application.referenceNumber,
+      applicantName: payload.personalInfo?.fullName || application.applicantEmail,
+      organisationName: application.enterpriseName,
+      programme: 'AAIRI Call for Applications',
+      status: application.status,
+      paymentStatus: 'unpaid',
+      submittedAt: application.createdAt,
+    });
+    return { retried: true, ...result };
+  }
+
+  const result = await dispatch({
+    organisation: 'aairi',
+    eventType,
+    reference,
+    to: recipientFor('payment', 'aairi'),
+    subject: existing?.subject || 'AAIRI payment notification',
+    heading: existing?.subject || 'Payment notification',
+    intro: 'This is a retried payment notification. Check the administration dashboard for the verified payment record.',
+    fields: { Reference: reference },
+  });
+  return { retried: true, ...result };
+}
+
 module.exports = {
   notifyTo,
   notifyStaff,
@@ -202,4 +312,8 @@ module.exports = {
   recipientFor,
   applicationStatusLabel,
   paymentStatusLabel,
+  enquirySubject,
+  findLatestNotification,
+  mapNotifications,
+  retryNotification,
 };

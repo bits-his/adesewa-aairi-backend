@@ -1,5 +1,8 @@
 const { z } = require('zod');
 const paymentService = require('../../services/payments/paymentService');
+const paymentRepos = require('../../repositories/paymentRepositories');
+const { sendCsv } = require('../../utils/csv');
+const adminAuditRepository = require('../../repositories/admin/adminAuditRepository');
 const { sendSuccess, sendError } = require('../../utils/response');
 
 const feeSchema = z.object({
@@ -77,7 +80,8 @@ async function publishFee(req, res, next) {
 
 async function listInvoices(req, res, next) {
   try {
-    return sendSuccess(res, 200, { invoices: await paymentService.listInvoices() });
+    const result = await paymentService.listInvoices(req.query);
+    return sendSuccess(res, 200, { invoices: result.items, ...result });
   } catch (err) {
     return next(err);
   }
@@ -102,7 +106,8 @@ async function createInvoice(req, res, next) {
 
 async function listPayments(req, res, next) {
   try {
-    return sendSuccess(res, 200, { payments: await paymentService.listAttempts() });
+    const result = await paymentService.listAttempts(req.query);
+    return sendSuccess(res, 200, { payments: result.items, ...result });
   } catch (err) {
     return next(err);
   }
@@ -121,7 +126,8 @@ async function reverify(req, res, next) {
 
 async function listBankTransfers(req, res, next) {
   try {
-    return sendSuccess(res, 200, { submissions: await paymentService.listBankSubmissions() });
+    const result = await paymentRepos.listBankSubmissionsTable(req.query);
+    return sendSuccess(res, 200, { submissions: result.items, ...result });
   } catch (err) {
     return next(err);
   }
@@ -156,6 +162,32 @@ async function rejectBankTransfer(req, res, next) {
   }
 }
 
+async function exportPayments(req, res, next) {
+  try {
+    const result = await paymentService.listAttempts({ ...req.query, exportAll: true, pageSize: 100 });
+    await adminAuditRepository.create({
+      actorId: req.admin?.id,
+      action: 'payments.export',
+      resourceType: 'payment',
+      requestId: req.requestId,
+      summary: { count: result.items.length },
+    });
+    return sendCsv(res, 'aairi-payments.csv', [
+      { label: 'Reference', key: 'reference' },
+      { label: 'Method', key: 'method' },
+      { label: 'Status', key: 'status' },
+      { label: 'Invoice', key: 'invoice_number' },
+      { label: 'Application', key: 'application_reference' },
+      { label: 'Enterprise', key: 'enterprise_name' },
+      { label: 'Amount', key: 'expected_amount' },
+      { label: 'Currency', key: 'expected_currency' },
+      { label: 'Receipt', key: 'receipt_number' },
+    ], result.items);
+  } catch (err) {
+    return next(err);
+  }
+}
+
 async function paymentSettings(req, res, next) {
   try {
     return sendSuccess(res, 200, { bankTransfer: await paymentService.getBankSettings() });
@@ -174,6 +206,7 @@ module.exports = {
   listInvoices,
   createInvoice,
   listPayments,
+  exportPayments,
   reverify,
   listBankTransfers,
   getBankTransfer,

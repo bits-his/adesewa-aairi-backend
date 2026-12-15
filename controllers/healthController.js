@@ -1,4 +1,5 @@
 const db = require('../setup/db');
+const mailService = require('../services/mailService');
 const { sendSuccess, sendError } = require('../utils/response');
 
 function applyNoStore(res) {
@@ -17,6 +18,7 @@ async function getHealth(req, res) {
   return sendSuccess(res, 200, {
     status: 'ready',
     database: 'connected',
+    mail: mailService.getPublicStatus(),
     timestamp: new Date().toISOString(),
   });
 }

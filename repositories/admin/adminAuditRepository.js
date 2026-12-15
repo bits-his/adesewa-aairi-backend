@@ -1,4 +1,5 @@
 const { execute } = require('../../setup/db');
+const { parseTableQuery, applyDateRange, tableResult } = require('../../utils/tableQuery');
 
 async function create({ actorId, action, resourceType, resourceId, requestId, summary, outcome, ipHash }) {
   await execute(
@@ -18,36 +19,42 @@ async function create({ actorId, action, resourceType, resourceId, requestId, su
   );
 }
 
-async function list({ page = 1, pageSize = 25, action, actorId }) {
-  const limit = Math.min(Math.max(Number(pageSize) || 25, 1), 100);
-  const offset = (Math.max(Number(page) || 1, 1) - 1) * limit;
+async function list(raw = {}) {
+  const query = parseTableQuery(raw, {
+    sortMap: {
+      created_at: 'created_at',
+      action: 'action',
+      resource_type: 'resource_type',
+      outcome: 'outcome',
+    },
+  });
   const where = [];
   const params = [];
-
-  if (action) {
+  if (raw.action) {
     where.push('action = ?');
-    params.push(action);
+    params.push(raw.action);
   }
-  if (actorId) {
+  if (raw.actorId) {
     where.push('actor_id = ?');
-    params.push(actorId);
+    params.push(raw.actorId);
   }
-
+  if (query.like) {
+    where.push('(action LIKE ? OR resource_type LIKE ? OR IFNULL(resource_id, "") LIKE ?)');
+    params.push(query.like, query.like, query.like);
+  }
+  applyDateRange(where, params, 'created_at', query.from, query.to);
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
-  const [countRows] = await execute(
-    `SELECT COUNT(*) AS total FROM admin_audit_logs ${whereSql}`,
-    params
-  );
+  const [countRows] = await execute(`SELECT COUNT(*) AS total FROM admin_audit_logs ${whereSql}`, params);
   const [rows] = await execute(
     `SELECT id, actor_id, action, resource_type, resource_id, request_id, summary, outcome, created_at
      FROM admin_audit_logs
      ${whereSql}
-     ORDER BY created_at DESC
-     LIMIT ${limit} OFFSET ${offset}`,
+     ORDER BY ${query.sortCol} ${query.sortOrder}
+     LIMIT ${query.pageSize} OFFSET ${query.offset}`,
     params
   );
 
-  return {
+  return tableResult({
     items: rows.map((row) => ({
       id: row.id,
       actorId: row.actor_id,
@@ -59,10 +66,10 @@ async function list({ page = 1, pageSize = 25, action, actorId }) {
       outcome: row.outcome,
       createdAt: row.created_at,
     })),
-    total: Number(countRows[0].total),
-    page: Math.max(Number(page) || 1, 1),
-    pageSize: limit,
-  };
+    total: countRows[0].total,
+    query,
+    appliedFilters: { search: query.search, action: raw.action },
+  });
 }
 
 module.exports = {

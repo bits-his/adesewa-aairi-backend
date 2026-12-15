@@ -153,7 +153,7 @@ async function slugExists(slug, excludeId) {
   return Boolean(rows[0]);
 }
 
-async function listAdmin({ status, type, categoryId, authorId, search, page, pageSize, trashOnly }) {
+async function listAdmin({ status, type, categoryId, authorId, search, page, pageSize, trashOnly, sortBy, sortOrder }) {
   const limit = Math.min(Math.max(Number(pageSize) || 20, 1), 100);
   const offset = (Math.max(Number(page) || 1, 1) - 1) * limit;
   const where = [];
@@ -184,15 +184,22 @@ async function listAdmin({ status, type, categoryId, authorId, search, page, pag
   }
   const whereSql = `WHERE ${where.join(' AND ')}`;
   const [countRows] = await execute(`SELECT COUNT(*) AS total FROM aairi_contents c ${whereSql}`, params);
+  const sortMap = { updated_at: 'c.updated_at', title: 'c.title', status: 'c.status', created_at: 'c.created_at' };
+  const sortCol = sortMap[String(sortBy || '')] || 'c.updated_at';
+  const direction = String(sortOrder || 'desc').toLowerCase() === 'asc' ? 'ASC' : 'DESC';
   const [rows] = await execute(
-    `${SELECT_BASE} ${whereSql} ORDER BY c.updated_at DESC LIMIT ${limit} OFFSET ${offset}`,
+    `${SELECT_BASE} ${whereSql} ORDER BY ${sortCol} ${direction} LIMIT ${limit} OFFSET ${offset}`,
     params
   );
+  const total = Number(countRows[0].total);
   return {
     items: rows.map(mapContent),
-    total: Number(countRows[0].total),
+    total,
+    totalRecords: total,
     page: Math.max(Number(page) || 1, 1),
+    currentPage: Math.max(Number(page) || 1, 1),
     pageSize: limit,
+    totalPages: Math.max(1, Math.ceil(total / limit) || 1),
   };
 }
 

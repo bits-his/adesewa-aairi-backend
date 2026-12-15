@@ -10,6 +10,7 @@ const { flutterwaveWebhook } = require('./controllers/webhookController');
 const apiRoutes = require('./routes');
 const { startScheduledPublisher, stopScheduledPublisher } = require('./jobs/publishScheduledContent');
 const { runMigrations } = require('./database/migrate');
+const mailService = require('./services/mailService');
 
 env.validateAuthEnv();
 
@@ -60,6 +61,7 @@ async function startServer() {
     httpServer = app.listen(env.port, () => {
       console.log(`ACL & AAIRI Backend listening on http://localhost:${env.port} (${env.nodeEnv})`);
       startScheduledPublisher();
+      void mailService.verifyOnStartup();
     });
     httpServer.on('error', (err) => {
       if (err.code === 'EADDRINUSE') {

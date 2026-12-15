@@ -84,6 +84,8 @@ async function list(req, res, next) {
       page: req.query.page,
       pageSize: req.query.pageSize,
       trashOnly: req.query.trash === '1',
+      sortBy: req.query.sortBy,
+      sortOrder: req.query.sortOrder,
     });
     return sendSuccess(res, 200, data);
   } catch (err) {
