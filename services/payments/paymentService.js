@@ -9,6 +9,7 @@ const applicationRepository = require('../../repositories/aairiApplicationReposi
 const repos = require('../../repositories/paymentRepositories');
 const adminAuditRepository = require('../../repositories/admin/adminAuditRepository');
 const flutterwaveService = require('./flutterwaveService');
+const { notifyPayment } = require('../enquiryNotifyService');
 
 const BANK_PROOF_WINDOW_MS = 30 * 60 * 1000;
 
@@ -323,7 +324,7 @@ async function settleVerifiedAttempt(attempt, verifiedAmount, verifiedCurrency, 
     fail(409, 'AMOUNT_MISMATCH', 'Verified amount or currency does not match the invoice.');
   }
 
-  return withTransaction(async () => {
+  const result = await withTransaction(async () => {
     const already = await repos.findPaymentByAttempt(attempt.id);
     if (already) return { duplicate: true, payment: already };
 
@@ -359,6 +360,23 @@ async function settleVerifiedAttempt(attempt, verifiedAmount, verifiedCurrency, 
     });
     return { duplicate: false, payment };
   });
+  if (!result.duplicate) {
+    void notifyPayment({
+      eventType: `payment_verified:${attempt.reference}`,
+      reference: attempt.reference,
+      subject: 'AAIRI payment successfully verified',
+      intro: 'A payment has been verified and linked to an application. This is a payment notification only.',
+      fields: {
+        'Application reference': invoice.application_reference,
+        Enterprise: invoice.enterprise_name,
+        'Payment reference': attempt.reference,
+        Amount: `${verifiedCurrency} ${verifiedAmount}`,
+        Method: attempt.method,
+        'Payment status': 'Paid',
+      },
+    });
+  }
+  return result;
 }
 
 async function verifyFlutterwave({ transactionId, txRef }) {
@@ -369,6 +387,17 @@ async function verifyFlutterwave({ transactionId, txRef }) {
   if (!attempt) fail(404, 'ATTEMPT_NOT_FOUND', 'No payment attempt matches that reference.');
   if (data.status !== 'successful') {
     await repos.updateAttempt(attempt.id, { status: 'failed', provider_tx_id: String(data.id) });
+    void notifyPayment({
+      eventType: `payment_failed:${reference}`,
+      reference,
+      subject: 'AAIRI payment verification failed',
+      intro: 'A Flutterwave payment did not complete successfully. The application remains unpaid until a valid payment is verified.',
+      fields: {
+        'Payment reference': reference,
+        'Provider status': data.status,
+        'Payment status': 'Failed',
+      },
+    });
     return { verified: false, status: data.status, reference };
   }
   const result = await settleVerifiedAttempt(attempt, data.amount, data.currency, String(data.id), null);
@@ -508,6 +537,18 @@ async function submitBankProof(token, fields, file) {
   await repos.updateAttempt(attempt.id, { status: 'awaiting_verification' });
   await repos.addAttemptHistory(attempt.id, attempt.status, 'awaiting_verification', null, 'Proof of payment uploaded');
   const pending = pendingReceiptView(invoice, attempt, submission, file.originalName);
+  void notifyPayment({
+    eventType: `bank_awaiting:${attempt.reference}`,
+    reference: attempt.reference,
+    subject: 'AAIRI bank transfer awaiting verification',
+    intro: 'An applicant has uploaded proof of a direct bank transfer. Please review the evidence in the administration dashboard.',
+    fields: {
+      'Application reference': invoice.application_reference,
+      Enterprise: invoice.enterprise_name,
+      'Payment reference': attempt.reference,
+      'Payment status': 'Awaiting Bank Transfer Verification',
+    },
+  });
   return { submitted: true, reference: attempt.reference, pendingReceipt: pending };
 }
 
@@ -530,6 +571,17 @@ async function reviewBankTransfer(id, action, body, admin) {
       action: 'bank_transfers.reject',
       resourceType: 'bank_transfer',
       resourceId: id,
+    });
+    void notifyPayment({
+      eventType: `payment_rejected:${attempt.reference}`,
+      reference: attempt.reference,
+      subject: 'AAIRI bank transfer rejected',
+      intro: 'A direct bank transfer was reviewed and rejected. Payment status is Failed until a valid transfer is verified.',
+      fields: {
+        'Payment reference': attempt.reference,
+        'Reviewed by': admin.fullName || admin.email || admin.id,
+        'Payment status': 'Failed',
+      },
     });
     return { rejected: true };
   }

@@ -465,7 +465,7 @@ async function findOpenAttempt(invoiceId, method) {
 
 async function listAttemptsForApplication(applicationId) {
   const [rows] = await execute(
-    `SELECT p.reference, p.method, p.status, p.expected_amount, p.expected_currency, p.created_at,
+    `SELECT p.reference, p.method, p.status, p.expected_amount, p.expected_currency, p.provider_tx_id, p.created_at,
             i.invoice_number, i.status AS invoice_status, pay.amount_received, r.receipt_number, pay.created_at AS collected_at
      FROM aairi_payment_attempts p
      INNER JOIN aairi_invoices i ON i.id = p.invoice_id
@@ -522,16 +522,26 @@ async function findBankSubmissionByAttempt(attemptId) {
   return rows[0] ? findBankSubmissionById(rows[0].id) : null;
 }
 
-async function listBankSubmissions() {
+async function listBankSubmissions(applicationId) {
+  const params = [];
+  let where = '';
+  if (applicationId) {
+    where = 'WHERE a.id = ?';
+    params.push(applicationId);
+  }
   const [rows] = await execute(
     `SELECT s.*, p.reference AS attempt_reference, p.expected_amount, p.expected_currency,
-            i.invoice_number, a.enterprise_name, a.applicant_email
+            i.invoice_number, a.enterprise_name, a.applicant_email, a.reference_number AS application_reference,
+            u.full_name AS verified_by_name
      FROM aairi_bank_transfer_submissions s
      INNER JOIN aairi_payment_attempts p ON p.id = s.attempt_id
      INNER JOIN aairi_invoices i ON i.id = p.invoice_id
      INNER JOIN aairi_applications a ON a.id = i.application_id
+     LEFT JOIN admin_users u ON u.id = s.verified_by
+     ${where}
      ORDER BY s.created_at DESC
-     LIMIT 200`
+     LIMIT 200`,
+    params
   );
   return rows;
 }

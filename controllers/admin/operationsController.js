@@ -3,10 +3,12 @@ const aairiContactRepository = require('../../repositories/aairiContactRepositor
 const aairiInvestorRepository = require('../../repositories/aairiInvestorRepository');
 const aairiSponsorshipRepository = require('../../repositories/aairiSponsorshipRepository');
 const paymentRepos = require('../../repositories/paymentRepositories');
+const adminAuditRepository = require('../../repositories/admin/adminAuditRepository');
 const mailService = require('../../services/mailService');
 const { sendSuccess, sendError } = require('../../utils/response');
 
-const STATUSES = ['received', 'under_review', 'shortlisted', 'not_selected'];
+const STATUSES = ['received', 'under_review', 'information_required', 'shortlisted', 'approved', 'not_selected'];
+const ENQUIRY_STATUSES = ['new', 'read', 'in_progress', 'replied', 'resolved'];
 
 async function listApplications(req, res, next) {
   try {
@@ -22,6 +24,9 @@ async function getApplication(req, res, next) {
     if (!item) return sendError(res, 404, 'NOT_FOUND', 'Application was not found.');
     const invoices = await paymentRepos.listInvoicesForApplication(item.id);
     const payments = await paymentRepos.listAttemptsForApplication(item.id);
+    const bankTransfers = await paymentRepos.listBankSubmissions(item.id);
+    const notes = await aairiApplicationRepository.listNotes(item.id);
+    const history = await aairiApplicationRepository.listStatusHistory(item.id);
     const fee = item.selectedFeeId ? await paymentRepos.findFeeById(item.selectedFeeId) : null;
     return sendSuccess(res, 200, {
       item,
@@ -46,9 +51,25 @@ async function getApplication(req, res, next) {
         amountReceived: row.amount_received,
         expectedAmount: row.expected_amount,
         currency: row.expected_currency,
+        providerTxId: row.provider_tx_id || null,
         receiptNumber: row.receipt_number,
         collectedAt: row.collected_at,
       })),
+      bankTransfers: bankTransfers.map((row) => ({
+        id: row.id,
+        reviewStatus: row.review_status,
+        attemptReference: row.attempt_reference,
+        senderAccountName: row.sender_account_name,
+        sendingBank: row.sending_bank,
+        declaredAmount: row.declared_amount,
+        declaredCurrency: row.declared_currency,
+        verifiedBy: row.verified_by_name,
+        verifiedAt: row.verified_at,
+        reviewNotes: row.review_notes,
+        createdAt: row.created_at,
+      })),
+      notes,
+      history,
     });
   } catch (err) {
     return next(err);
@@ -59,9 +80,49 @@ async function updateApplicationStatus(req, res, next) {
   try {
     const status = String(req.body.status || '');
     if (!STATUSES.includes(status)) return sendError(res, 422, 'VALIDATION_ERROR', 'Invalid application status.');
-    const item = await aairiApplicationRepository.updateStatus(Number(req.params.id), status);
-    if (!item) return sendError(res, 404, 'NOT_FOUND', 'Application was not found.');
+    const current = await aairiApplicationRepository.findById(Number(req.params.id));
+    if (!current) return sendError(res, 404, 'NOT_FOUND', 'Application was not found.');
+    const item = await aairiApplicationRepository.updateStatus(current.id, status);
+    await aairiApplicationRepository.addStatusHistory({
+      applicationId: current.id,
+      fromStatus: current.status,
+      toStatus: status,
+      actorId: req.admin?.id,
+    });
+    await adminAuditRepository.create({
+      actorId: req.admin?.id,
+      action: 'applications.status',
+      resourceType: 'application',
+      resourceId: current.id,
+      requestId: req.requestId,
+      summary: { from: current.status, to: status, reference: current.referenceNumber },
+    });
     return sendSuccess(res, 200, { item });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function addApplicationNote(req, res, next) {
+  try {
+    const body = String(req.body.body || '').trim();
+    if (body.length < 2) return sendError(res, 422, 'VALIDATION_ERROR', 'Note text is required.');
+    const item = await aairiApplicationRepository.findById(Number(req.params.id));
+    if (!item) return sendError(res, 404, 'NOT_FOUND', 'Application was not found.');
+    const note = await aairiApplicationRepository.addNote({
+      applicationId: item.id,
+      actorId: req.admin?.id,
+      body,
+    });
+    await adminAuditRepository.create({
+      actorId: req.admin?.id,
+      action: 'applications.notes',
+      resourceType: 'application',
+      resourceId: item.id,
+      requestId: req.requestId,
+      summary: { reference: item.referenceNumber },
+    });
+    return sendSuccess(res, 201, { note });
   } catch (err) {
     return next(err);
   }
@@ -134,6 +195,14 @@ async function replyEnquiry(req, res, next) {
       delivery,
       errorMessage,
     });
+    await adminAuditRepository.create({
+      actorId: req.admin?.id,
+      action: delivery === 'sent' ? 'enquiries.reply' : 'enquiries.reply_mailto',
+      resourceType: 'enquiry',
+      resourceId: item.id,
+      requestId: req.requestId,
+      summary: { delivery, to: item.email, enquiryCode: item.enquiry_code },
+    });
 
     if (delivery === 'failed') {
       return sendError(res, 502, 'MAIL_FAILED', errorMessage || 'Could not send the email.');
@@ -144,6 +213,29 @@ async function replyEnquiry(req, res, next) {
       to: item.email,
       mailConfigured: mailService.isConfigured(),
     });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function updateEnquiryStatus(req, res, next) {
+  try {
+    const status = String(req.body.status || '');
+    if (!ENQUIRY_STATUSES.includes(status)) {
+      return sendError(res, 422, 'VALIDATION_ERROR', 'Invalid enquiry status.');
+    }
+    const item = await aairiContactRepository.findById(Number(req.params.id));
+    if (!item) return sendError(res, 404, 'NOT_FOUND', 'Enquiry was not found.');
+    await aairiContactRepository.setStatus(item.id, status);
+    await adminAuditRepository.create({
+      actorId: req.admin?.id,
+      action: 'enquiries.status',
+      resourceType: 'enquiry',
+      resourceId: item.id,
+      requestId: req.requestId,
+      summary: { from: item.status, to: status, enquiryCode: item.enquiry_code },
+    });
+    return sendSuccess(res, 200, { item: { ...item, status } });
   } catch (err) {
     return next(err);
   }
@@ -169,9 +261,11 @@ module.exports = {
   listApplications,
   getApplication,
   updateApplicationStatus,
+  addApplicationNote,
   listEnquiries,
   getEnquiry,
   replyEnquiry,
+  updateEnquiryStatus,
   listInvestors,
   listSponsorships,
 };

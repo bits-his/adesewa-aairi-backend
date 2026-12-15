@@ -167,7 +167,48 @@ async function syncMissingFromCatalog() {
     await create(seedPayload(item));
     inserted += 1;
   }
+  await applyCatalogIdentityPatches();
   return inserted;
+}
+
+const FEATURED_PROFILE_SLUGS = ['acbc', 'avcc', 'morrison-group', 'brainstorm-it', 'admin-director'];
+
+async function applyCatalogIdentityPatches() {
+  const currentPa = await findBySlug('govt-pennsylvania');
+  const catalogPa = seed.find((item) => item.slug === 'govt-pennsylvania');
+  if (currentPa && catalogPa) {
+    const usingPreviousLogo =
+      currentPa.logoPath === '/branding/partners/commonwealth-of-pennsylvania.jpg' ||
+      currentPa.name === 'Commonwealth of Pennsylvania (USA)' ||
+      currentPa.name === 'Commonwealth of Pennsylvania';
+    if (usingPreviousLogo) {
+      await update(currentPa.id, {
+        ...currentPa,
+        name: catalogPa.name,
+        description: catalogPa.description,
+        logoPath: catalogPa.logoPath,
+      });
+    }
+  }
+
+  for (const slug of FEATURED_PROFILE_SLUGS) {
+    const current = await findBySlug(slug);
+    const catalog = seed.find((item) => item.slug === slug);
+    if (!current || !catalog) continue;
+    const refreshCopy = slug === 'acbc' || slug === 'admin-director';
+    await update(current.id, {
+      ...current,
+      name: refreshCopy ? catalog.name : current.name,
+      role: refreshCopy ? catalog.role : current.role,
+      description: refreshCopy ? catalog.description : current.description,
+      logoPath: current.logoPath || catalog.logoPath,
+      photoPath: current.photoPath || catalog.photoPath,
+      featuredOnAbout: catalog.featuredOnAbout,
+      showInDirectory: catalog.showInDirectory,
+      sortOrder: catalog.sortOrder,
+      profile: refreshCopy && catalog.profile ? { ...(current.profile || {}), ...catalog.profile } : current.profile,
+    });
+  }
 }
 
 module.exports = {

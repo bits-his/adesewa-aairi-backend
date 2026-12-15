@@ -100,6 +100,67 @@ async function updateStatus(id, status) {
   return findById(id);
 }
 
+async function addStatusHistory({ applicationId, fromStatus, toStatus, actorId }) {
+  try {
+    await execute(
+      `INSERT INTO aairi_application_status_history (application_id, from_status, to_status, actor_id)
+       VALUES (?, ?, ?, ?)`,
+      [applicationId, fromStatus || null, toStatus, actorId || null]
+    );
+  } catch (err) {
+    if (err.code !== 'ER_NO_SUCH_TABLE') throw err;
+  }
+}
+
+async function listStatusHistory(applicationId) {
+  try {
+    const [rows] = await execute(
+      `SELECT h.id, h.from_status, h.to_status, h.created_at, u.full_name AS actor_name
+       FROM aairi_application_status_history h
+       LEFT JOIN admin_users u ON u.id = h.actor_id
+       WHERE h.application_id = ?
+       ORDER BY h.created_at DESC`,
+      [applicationId]
+    );
+    return rows;
+  } catch (err) {
+    if (err.code === 'ER_NO_SUCH_TABLE') return [];
+    throw err;
+  }
+}
+
+async function addNote({ applicationId, actorId, body }) {
+  const [result] = await execute(
+    `INSERT INTO aairi_application_notes (application_id, actor_id, body) VALUES (?, ?, ?)`,
+    [applicationId, actorId || null, body]
+  );
+  const [rows] = await execute(
+    `SELECT n.id, n.body, n.created_at, u.full_name AS actor_name
+     FROM aairi_application_notes n
+     LEFT JOIN admin_users u ON u.id = n.actor_id
+     WHERE n.id = ? LIMIT 1`,
+    [result.insertId]
+  );
+  return rows[0];
+}
+
+async function listNotes(applicationId) {
+  try {
+    const [rows] = await execute(
+      `SELECT n.id, n.body, n.created_at, u.full_name AS actor_name
+       FROM aairi_application_notes n
+       LEFT JOIN admin_users u ON u.id = n.actor_id
+       WHERE n.application_id = ?
+       ORDER BY n.created_at DESC`,
+      [applicationId]
+    );
+    return rows;
+  } catch (err) {
+    if (err.code === 'ER_NO_SUCH_TABLE') return [];
+    throw err;
+  }
+}
+
 async function list({ search, status, page = 1, pageSize = 20 } = {}) {
   const limit = Math.min(Math.max(Number(pageSize) || 20, 1), 100);
   const offset = (Math.max(Number(page) || 1, 1) - 1) * limit;
@@ -178,5 +239,9 @@ module.exports = {
   findByReference,
   setSelectedFee,
   updateStatus,
+  addStatusHistory,
+  listStatusHistory,
+  addNote,
+  listNotes,
   list,
 };

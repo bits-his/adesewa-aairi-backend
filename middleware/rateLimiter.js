@@ -45,6 +45,7 @@ const passwordResetRateLimiter = createRateLimiter({
 });
 
 module.exports = {
+  createRateLimiter,
   formRateLimiter,
   applicationRateLimiter,
   statusRateLimiter,

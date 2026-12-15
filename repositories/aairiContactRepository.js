@@ -40,7 +40,7 @@ async function create({
   };
 }
 
-async function list({ search, page = 1, pageSize = 20 } = {}) {
+async function list({ search, category, status, from, to, page = 1, pageSize = 20 } = {}) {
   const limit = Math.min(Math.max(Number(pageSize) || 20, 1), 100);
   const offset = (Math.max(Number(page) || 1, 1) - 1) * limit;
   const where = [];
@@ -48,6 +48,22 @@ async function list({ search, page = 1, pageSize = 20 } = {}) {
   if (search) {
     where.push('(enquiry_code LIKE ? OR full_name LIKE ? OR email LIKE ? OR organisation LIKE ?)');
     params.push(`%${search}%`, `%${search}%`, `%${search}%`, `%${search}%`);
+  }
+  if (category) {
+    where.push('category = ?');
+    params.push(category);
+  }
+  if (status) {
+    where.push('status = ?');
+    params.push(status);
+  }
+  if (from) {
+    where.push('created_at >= ?');
+    params.push(`${String(from).slice(0, 10)} 00:00:00`);
+  }
+  if (to) {
+    where.push('created_at < DATE_ADD(?, INTERVAL 1 DAY)');
+    params.push(`${String(to).slice(0, 10)}`);
   }
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
   const [countRows] = await execute(`SELECT COUNT(*) AS total FROM aairi_contact_enquiries ${whereSql}`, params);

@@ -99,4 +99,14 @@ async function reorder(req, res, next) {
   }
 }
 
-module.exports = { list, create, update, hide, reorder };
+async function upload(req, res, next) {
+  try {
+    if (!req.file) return sendError(res, 422, 'VALIDATION_ERROR', 'An image file is required.');
+    const item = await partnerService.uploadImage(req.admin, req.file);
+    return sendSuccess(res, 201, item);
+  } catch (err) {
+    return handle(err, res, next);
+  }
+}
+
+module.exports = { list, create, update, hide, reorder, upload };

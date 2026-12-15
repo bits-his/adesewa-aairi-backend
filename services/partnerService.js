@@ -1,4 +1,6 @@
 const partnerRepository = require('../repositories/partnerRepository');
+const mediaRepository = require('../repositories/mediaRepository');
+const storageService = require('./content/storageService');
 
 function fail(statusCode, code, message) {
   const err = new Error(message);
@@ -107,6 +109,35 @@ async function reorder(orderedIds) {
   return partnerRepository.reorder(ids);
 }
 
+const PARTNER_IMAGE_MIME = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+
+async function uploadImage(admin, file) {
+  if (!file || !file.buffer) throw fail(422, 'VALIDATION_ERROR', 'An image file is required.');
+  if (!PARTNER_IMAGE_MIME.has(file.mimetype)) {
+    throw fail(415, 'UNSUPPORTED_TYPE', 'Upload a JPEG, PNG, WebP, or GIF image.');
+  }
+  const stored = await storageService.putObject({
+    buffer: file.buffer,
+    originalName: file.originalname,
+    mimeType: file.mimetype,
+    visibility: 'public',
+  });
+  const id = await mediaRepository.create({
+    originalFilename: file.originalname,
+    storageKey: stored.key,
+    storageProvider: stored.provider,
+    mimeType: stored.mimeType,
+    fileSize: file.size,
+    visibility: 'public',
+    uploadedBy: admin.id,
+    altText: file.originalname,
+  });
+  return {
+    assetId: id,
+    path: `/api/v1/cms-assets/${id}`,
+  };
+}
+
 module.exports = {
   listAdmin,
   listDirectory,
@@ -116,5 +147,6 @@ module.exports = {
   update,
   hide,
   reorder,
+  uploadImage,
   toPublic,
 };

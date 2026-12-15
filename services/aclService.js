@@ -64,17 +64,20 @@ async function createAclContactInquiry(data, clientIp) {
     ipHash,
   });
   await notifyStaff({
+    organisation: 'acl',
+    formType: data.category || 'ACL enquiry',
     title: 'New ACL contact enquiry',
     reference: created.inquiryCode,
     replyTo: data.email,
     fields: {
-      Name: data.fullName,
+      'Full name': data.fullName,
       Organisation: data.organization,
-      Email: data.email,
-      Phone: data.phoneNumber,
+      'Email address': data.email,
+      'Phone number': data.phoneNumber,
       Location: data.stateOrLocation,
       Category: data.category,
       Message: data.message,
+      Consent: data.consentGiven ? 'Yes' : 'No',
     },
   });
   return created;
@@ -116,15 +119,17 @@ async function createAclAairiEoi(data, clientIp) {
     ipHash,
   });
   await notifyStaff({
-    title: 'New AAIRI expression of interest',
+    organisation: 'acl',
+    formType: 'AAIRI expression of interest',
+    title: 'New AAIRI expression of interest (ACL website)',
     reference: created.eoiCode,
     replyTo: data.email,
     fields: {
-      Name: data.fullName,
+      'Full name': data.fullName,
       Agribusiness: data.agribusinessName,
       'Value chain': data.valueChainFocus,
-      Email: data.email,
-      Phone: data.phoneNumber,
+      'Email address': data.email,
+      'Phone number': data.phoneNumber,
       Location: data.stateOrLocation,
     },
   });
