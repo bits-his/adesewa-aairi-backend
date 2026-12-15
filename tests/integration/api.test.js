@@ -63,11 +63,13 @@ test('HTTP API contract: validation, 404, requestId, and 503 health check withou
 
     // 3. Health check returns 503 when DB is unavailable
     const healthDownRes = await requestJson(server, 'GET', '/api/v1/health');
+    assert.ok(['no-store', 'no-cache'].some((token) => String(healthDownRes.headers['cache-control'] || '').includes(token)));
     if (healthDownRes.status === 503) {
       assert.equal(healthDownRes.body.error.code, 'DB_UNAVAILABLE');
     } else {
       assert.equal(healthDownRes.status, 200);
       assert.equal(healthDownRes.body.data.database, 'connected');
+      assert.equal(healthDownRes.body.data.status, 'ready');
     }
   } finally {
     db.isDbConnected = originalIsDbConnected;

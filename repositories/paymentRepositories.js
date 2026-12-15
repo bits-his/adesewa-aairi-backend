@@ -1,4 +1,5 @@
 const { execute } = require('../setup/db');
+const { parseTableQuery, applyDateRange, tableResult } = require('../utils/tableQuery');
 
 function parseJson(value) {
   if (value == null) return null;
@@ -32,14 +33,44 @@ function mapFee(row) {
   };
 }
 
+function isoDate(value) {
+  if (!value) return '';
+  if (typeof value === 'string') return value.slice(0, 10);
+  if (value instanceof Date) {
+    const shifted = new Date(value.getTime() - value.getTimezoneOffset() * 60000);
+    return shifted.toISOString().slice(0, 10);
+  }
+  return String(value).slice(0, 10);
+}
+
+function calendarTodayLagos(date = new Date()) {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Lagos' }).format(date);
+}
+
 function sortPlans(rows) {
   return [...rows].sort((a, b) => {
-    const rec = Number(Boolean(b.is_recommended)) - Number(Boolean(a.is_recommended));
-    if (rec !== 0) return rec;
+    const start = isoDate(a.starts_on).localeCompare(isoDate(b.starts_on));
+    if (start !== 0) return start;
     const order = Number(a.display_order || 0) - Number(b.display_order || 0);
     if (order !== 0) return order;
     return Number(a.amount) - Number(b.amount);
   });
+}
+
+function resolveCurrentPlan(plans, today = calendarTodayLagos()) {
+  const dated = (plans || []).filter((plan) => plan.starts_on && plan.ends_on);
+  const matching = dated
+    .filter((plan) => isoDate(plan.starts_on) <= today && today <= isoDate(plan.ends_on))
+    .sort((a, b) => isoDate(b.starts_on).localeCompare(isoDate(a.starts_on)));
+  if (matching[0]) return matching[0];
+  const upcoming = dated
+    .filter((plan) => isoDate(plan.starts_on) > today)
+    .sort((a, b) => isoDate(a.starts_on).localeCompare(isoDate(b.starts_on)));
+  if (upcoming[0]) return upcoming[0];
+  const past = dated
+    .filter((plan) => isoDate(plan.ends_on) < today)
+    .sort((a, b) => isoDate(b.ends_on).localeCompare(isoDate(a.ends_on)));
+  return past[0] || dated[0] || plans[0] || null;
 }
 
 async function listFees() {
@@ -96,8 +127,8 @@ async function createFee(data) {
   const [result] = await execute(
     `INSERT INTO aairi_fee_configurations
       (slug, name, description, features_json, programme_phase, currency, amount, is_active, is_published,
-       is_recommended, display_order, flutterwave_enabled, bank_transfer_enabled, current_version)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 1)`,
+       is_recommended, display_order, starts_on, ends_on, flutterwave_enabled, bank_transfer_enabled, current_version)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, 1)`,
     [
       data.slug,
       data.name,
@@ -109,6 +140,8 @@ async function createFee(data) {
       data.isActive ? 1 : 0,
       data.isRecommended ? 1 : 0,
       Number(data.displayOrder) || 0,
+      data.startsOn || data.starts_on || null,
+      data.endsOn || data.ends_on || null,
       data.flutterwaveEnabled === false ? 0 : 1,
       data.bankTransferEnabled === false ? 0 : 1,
     ]
@@ -128,7 +161,7 @@ async function updateFee(id, data) {
   await execute(
     `UPDATE aairi_fee_configurations
      SET name = ?, description = ?, features_json = ?, programme_phase = ?, currency = ?, amount = ?, is_active = ?,
-         is_recommended = ?, display_order = ?, flutterwave_enabled = ?, bank_transfer_enabled = ?
+         is_recommended = ?, display_order = ?, starts_on = ?, ends_on = ?, flutterwave_enabled = ?, bank_transfer_enabled = ?
      WHERE id = ?`,
     [
       data.name,
@@ -140,6 +173,8 @@ async function updateFee(id, data) {
       data.isActive === false || data.is_active === 0 ? 0 : 1,
       data.isRecommended || data.is_recommended ? 1 : 0,
       Number(data.displayOrder ?? data.display_order) || 0,
+      data.startsOn || data.starts_on || null,
+      data.endsOn || data.ends_on || null,
       data.flutterwaveEnabled === false || data.flutterwave_enabled === 0 ? 0 : 1,
       data.bankTransferEnabled === false || data.bank_transfer_enabled === 0 ? 0 : 1,
       id,
@@ -251,16 +286,43 @@ async function listInvoicesForApplication(applicationId) {
   return rows;
 }
 
-async function listInvoices() {
+async function listInvoices(raw = {}) {
+  const query = parseTableQuery(raw, {
+    sortMap: {
+      created_at: 'i.created_at',
+      invoice_number: 'i.invoice_number',
+      status: 'i.status',
+      amount_due: 'i.amount_due',
+      enterprise_name: 'a.enterprise_name',
+    },
+  });
+  const where = [];
+  const params = [];
+  if (query.status) {
+    where.push('i.status = ?');
+    params.push(query.status);
+  }
+  if (query.like) {
+    where.push(
+      '(i.invoice_number LIKE ? OR a.reference_number LIKE ? OR a.enterprise_name LIKE ? OR a.applicant_email LIKE ?)'
+    );
+    params.push(query.like, query.like, query.like, query.like);
+  }
+  applyDateRange(where, params, 'i.created_at', query.from, query.to);
+  const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  const fromSql = `FROM aairi_invoices i
+     INNER JOIN aairi_applications a ON a.id = i.application_id
+     INNER JOIN aairi_fee_configurations f ON f.id = i.fee_id`;
+  const [countRows] = await execute(`SELECT COUNT(*) AS total ${fromSql} ${whereSql}`, params);
+  const pageSize = raw.exportAll ? Math.min(Number(countRows[0].total) || 0, 5000) || query.pageSize : query.pageSize;
   const [rows] = await execute(
     `SELECT i.*, a.reference_number AS application_reference, a.applicant_email, a.enterprise_name, f.name AS fee_name
-     FROM aairi_invoices i
-     INNER JOIN aairi_applications a ON a.id = i.application_id
-     INNER JOIN aairi_fee_configurations f ON f.id = i.fee_id
-     ORDER BY i.created_at DESC
-     LIMIT 200`
+     ${fromSql} ${whereSql}
+     ORDER BY ${query.sortCol} ${query.sortOrder}
+     LIMIT ${pageSize} OFFSET ${raw.exportAll ? 0 : query.offset}`,
+    params
   );
-  return rows;
+  return tableResult({ items: rows, total: countRows[0].total, query, appliedFilters: { search: query.search, status: query.status } });
 }
 
 async function saveInvoiceToken(invoiceId, tokenHash, expiresAt) {
@@ -384,16 +446,90 @@ async function findReceiptByPayment(paymentId) {
   return { ...rows[0], snapshot: parseJson(rows[0].snapshot) };
 }
 
-async function listAttempts() {
+async function findLatestReceiptForInvoice(invoiceId) {
   const [rows] = await execute(
-    `SELECT p.*, i.invoice_number, i.currency AS invoice_currency, a.reference_number AS application_reference,
-            a.enterprise_name, a.applicant_email, f.name AS fee_name
-     FROM aairi_payment_attempts p
+    `SELECT r.receipt_number, r.snapshot, p.reference AS attempt_reference, pay.amount_received, pay.currency,
+            pay.created_at AS collected_at, pay.method
+     FROM aairi_payment_receipts r
+     INNER JOIN aairi_payments pay ON pay.id = r.payment_id
+     INNER JOIN aairi_payment_attempts p ON p.id = pay.attempt_id
+     WHERE pay.invoice_id = ?
+     ORDER BY r.id DESC
+     LIMIT 1`,
+    [invoiceId]
+  );
+  if (!rows[0]) return null;
+  return { ...rows[0], snapshot: parseJson(rows[0].snapshot) };
+}
+
+async function listAttempts(raw = {}) {
+  const query = parseTableQuery(raw, {
+    sortMap: {
+      created_at: 'p.created_at',
+      reference: 'p.reference',
+      status: 'p.status',
+      method: 'p.method',
+      expected_amount: 'p.expected_amount',
+      enterprise_name: 'a.enterprise_name',
+    },
+  });
+  const where = [];
+  const params = [];
+  if (query.status || query.paymentStatus) {
+    where.push('p.status = ?');
+    params.push(query.status || query.paymentStatus);
+  }
+  if (query.like) {
+    where.push(
+      '(p.reference LIKE ? OR i.invoice_number LIKE ? OR a.enterprise_name LIKE ? OR a.reference_number LIKE ? OR IFNULL(r.receipt_number, "") LIKE ?)'
+    );
+    params.push(query.like, query.like, query.like, query.like, query.like);
+  }
+  applyDateRange(where, params, 'p.created_at', query.from, query.to);
+  const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  const fromSql = `FROM aairi_payment_attempts p
      INNER JOIN aairi_invoices i ON i.id = p.invoice_id
      INNER JOIN aairi_applications a ON a.id = i.application_id
      INNER JOIN aairi_fee_configurations f ON f.id = i.fee_id
-     ORDER BY p.created_at DESC
-     LIMIT 200`
+     LEFT JOIN aairi_payments pay ON pay.attempt_id = p.id
+     LEFT JOIN aairi_payment_receipts r ON r.payment_id = pay.id`;
+  const [countRows] = await execute(`SELECT COUNT(*) AS total ${fromSql} ${whereSql}`, params);
+  const pageSize = raw.exportAll ? Math.min(Number(countRows[0].total) || 0, 5000) || query.pageSize : query.pageSize;
+  const [rows] = await execute(
+    `SELECT p.*, i.invoice_number, i.status AS invoice_status, i.currency AS invoice_currency,
+            a.reference_number AS application_reference, a.enterprise_name, a.applicant_email, f.name AS fee_name,
+            pay.amount_received, pay.payment_reference, pay.created_at AS collected_at, r.receipt_number
+     ${fromSql} ${whereSql}
+     ORDER BY ${query.sortCol} ${query.sortOrder}
+     LIMIT ${pageSize} OFFSET ${raw.exportAll ? 0 : query.offset}`,
+    params
+  );
+  return tableResult({ items: rows, total: countRows[0].total, query, appliedFilters: { search: query.search, status: query.status || query.paymentStatus } });
+}
+
+async function findOpenAttempt(invoiceId, method) {
+  const [rows] = await execute(
+    `SELECT * FROM aairi_payment_attempts
+     WHERE invoice_id = ? AND method = ?
+       AND status IN ('initiated', 'pending', 'awaiting_proof', 'awaiting_verification')
+     ORDER BY id DESC
+     LIMIT 1`,
+    [invoiceId, method]
+  );
+  return rows[0] || null;
+}
+
+async function listAttemptsForApplication(applicationId) {
+  const [rows] = await execute(
+    `SELECT p.reference, p.method, p.status, p.expected_amount, p.expected_currency, p.provider_tx_id, p.created_at,
+            i.invoice_number, i.status AS invoice_status, pay.amount_received, r.receipt_number, pay.created_at AS collected_at
+     FROM aairi_payment_attempts p
+     INNER JOIN aairi_invoices i ON i.id = p.invoice_id
+     LEFT JOIN aairi_payments pay ON pay.attempt_id = p.id
+     LEFT JOIN aairi_payment_receipts r ON r.payment_id = pay.id
+     WHERE i.application_id = ?
+     ORDER BY p.created_at DESC`,
+    [applicationId]
   );
   return rows;
 }
@@ -442,18 +578,69 @@ async function findBankSubmissionByAttempt(attemptId) {
   return rows[0] ? findBankSubmissionById(rows[0].id) : null;
 }
 
-async function listBankSubmissions() {
+async function listBankSubmissions(applicationId) {
+  const params = [];
+  let where = '';
+  if (applicationId) {
+    where = 'WHERE a.id = ?';
+    params.push(applicationId);
+  }
   const [rows] = await execute(
     `SELECT s.*, p.reference AS attempt_reference, p.expected_amount, p.expected_currency,
-            i.invoice_number, a.enterprise_name, a.applicant_email
+            i.invoice_number, a.enterprise_name, a.applicant_email, a.reference_number AS application_reference,
+            u.full_name AS verified_by_name
      FROM aairi_bank_transfer_submissions s
      INNER JOIN aairi_payment_attempts p ON p.id = s.attempt_id
      INNER JOIN aairi_invoices i ON i.id = p.invoice_id
      INNER JOIN aairi_applications a ON a.id = i.application_id
+     LEFT JOIN admin_users u ON u.id = s.verified_by
+     ${where}
      ORDER BY s.created_at DESC
-     LIMIT 200`
+     LIMIT 200`,
+    params
   );
   return rows;
+}
+
+async function listBankSubmissionsTable(raw = {}) {
+  const query = parseTableQuery(raw, {
+    sortMap: {
+      created_at: 's.created_at',
+      review_status: 's.review_status',
+      enterprise_name: 'a.enterprise_name',
+      declared_amount: 's.declared_amount',
+    },
+  });
+  const where = [];
+  const params = [];
+  if (query.status) {
+    where.push('s.review_status = ?');
+    params.push(query.status);
+  }
+  if (query.like) {
+    where.push(
+      '(a.enterprise_name LIKE ? OR i.invoice_number LIKE ? OR s.sender_account_name LIKE ? OR p.reference LIKE ?)'
+    );
+    params.push(query.like, query.like, query.like, query.like);
+  }
+  applyDateRange(where, params, 's.created_at', query.from, query.to);
+  const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  const fromSql = `FROM aairi_bank_transfer_submissions s
+     INNER JOIN aairi_payment_attempts p ON p.id = s.attempt_id
+     INNER JOIN aairi_invoices i ON i.id = p.invoice_id
+     INNER JOIN aairi_applications a ON a.id = i.application_id
+     LEFT JOIN admin_users u ON u.id = s.verified_by`;
+  const [countRows] = await execute(`SELECT COUNT(*) AS total ${fromSql} ${whereSql}`, params);
+  const [rows] = await execute(
+    `SELECT s.*, p.reference AS attempt_reference, p.expected_amount, p.expected_currency,
+            i.invoice_number, a.enterprise_name, a.applicant_email, a.reference_number AS application_reference,
+            u.full_name AS verified_by_name
+     ${fromSql} ${whereSql}
+     ORDER BY ${query.sortCol} ${query.sortOrder}
+     LIMIT ${query.pageSize} OFFSET ${query.offset}`,
+    params
+  );
+  return tableResult({ items: rows, total: countRows[0].total, query, appliedFilters: { search: query.search, status: query.status } });
 }
 
 async function updateBankSubmission(id, fields) {
@@ -553,6 +740,7 @@ async function financeTotals() {
 module.exports = {
   listFees,
   listPublishedPlans,
+  resolveCurrentPlan,
   findFeeById,
   findFeeBySlug,
   createFee,
@@ -568,6 +756,7 @@ module.exports = {
   saveInvoiceToken,
   findInvoiceByAccessTokenHash,
   createAttempt,
+  findOpenAttempt,
   findAttemptById,
   findAttemptByReference,
   updateAttempt,
@@ -577,11 +766,14 @@ module.exports = {
   markInvoicePaid,
   createReceipt,
   findReceiptByPayment,
+  findLatestReceiptForInvoice,
   listAttempts,
+  listAttemptsForApplication,
   createBankSubmission,
   findBankSubmissionById,
   findBankSubmissionByAttempt,
   listBankSubmissions,
+  listBankSubmissionsTable,
   updateBankSubmission,
   addDocument,
   listDocuments,

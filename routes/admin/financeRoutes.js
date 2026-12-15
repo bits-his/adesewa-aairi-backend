@@ -17,6 +17,7 @@ router.post('/fees/:id/publish', authorize('fees.publish'), financeController.pu
 router.post('/fees/:id/recommend', authorize('fees.manage'), financeController.recommendFee);
 router.get('/invoices', authorize('invoices.read'), financeController.listInvoices);
 router.post('/invoices', authorize('invoices.create'), financeController.createInvoice);
+router.get('/payments/export', authorize('payments.read'), financeController.exportPayments);
 router.get('/payments', authorize('payments.read'), financeController.listPayments);
 router.post('/payments/:id/reverify', authorize('payments.reverify'), financeController.reverify);
 router.get('/bank-transfers', authorize('bank_transfers.read'), financeController.listBankTransfers);

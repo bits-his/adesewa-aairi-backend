@@ -7,6 +7,7 @@ const {
   submitApplication,
   getApplicationStatus,
 } = require('../controllers/aairiController');
+const partnerPublicController = require('../controllers/partnerPublicController');
 const { validateBody } = require('../middleware/validate');
 const { formRateLimiter, applicationRateLimiter, statusRateLimiter } = require('../middleware/rateLimiter');
 
@@ -287,6 +288,10 @@ const applicationSchema = z
       }
     });
   });
+
+router.get('/partners', partnerPublicController.listDirectory);
+router.get('/partners/about', partnerPublicController.listAbout);
+router.get('/partners/catalog', partnerPublicController.catalog);
 
 router.post('/contact', formRateLimiter, validateBody(aairiContactSchema), submitAairiContact);
 router.post('/sponsorship', formRateLimiter, validateBody(sponsorshipSchema), submitSponsorship);

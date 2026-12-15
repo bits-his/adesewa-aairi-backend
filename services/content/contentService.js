@@ -11,7 +11,7 @@ const TRANSITIONS = {
   draft: ['pending_review', 'scheduled', 'published', 'trashed'],
   pending_review: ['draft', 'published', 'scheduled', 'trashed'],
   scheduled: ['draft', 'published', 'trashed'],
-  published: ['unpublished', 'archived', 'trashed'],
+  published: ['published', 'unpublished', 'archived', 'trashed'],
   unpublished: ['draft', 'published', 'archived', 'trashed'],
   archived: ['draft', 'trashed'],
   trashed: ['draft'],
@@ -63,10 +63,31 @@ async function publicDecorate(content) {
     const asset = await mediaRepository.findById(content.featuredImageId);
     coverUrl = storageService.publicUrlFor(asset);
   }
+  const attachments = await contentRepository.listContentMedia(content.id);
+  const gallery = attachments
+    .filter((item) => item.usageType === 'gallery')
+    .map((item) => ({
+      id: item.assetId,
+      url: `/api/v1/cms-assets/${item.assetId}`,
+      alt: item.altText || item.originalFilename,
+      caption: item.caption || item.altText || '',
+    }));
+  const videoFile = attachments.find((item) => item.usageType === 'video');
+  const documentFile = attachments.find((item) => item.usageType === 'document');
   return {
     ...decorate(content, revision),
     tags,
     coverUrl,
+    gallery,
+    videoAssetUrl: videoFile ? `/api/v1/cms-assets/${videoFile.assetId}` : null,
+    documentAsset: documentFile
+      ? {
+          id: documentFile.assetId,
+          url: `/api/v1/cms-assets/${documentFile.assetId}`,
+          filename: documentFile.originalFilename,
+          mimeType: documentFile.mimeType,
+        }
+      : null,
   };
 }
 
@@ -100,11 +121,30 @@ async function saveDraft(admin, payload, existingId) {
   const slug = await uniqueSlug(requestedSlug, existingId);
   const bodyJson = sanitizeBody(payload.bodyJson);
   const bodyHtml = bodyToHtml(bodyJson);
-  const payloadJson = payload.payload || {};
+  const payloadJson = { ...(payload.payload || {}) };
+  let featuredImageId = payload.featuredImageId || null;
+  const galleryImageIds = [...new Set((payloadJson.galleryImageIds || []).map(Number).filter(Boolean))]
+    .filter((id) => id !== featuredImageId)
+    .slice(0, featuredImageId ? 19 : 20);
+  if (!featuredImageId && galleryImageIds.length && payload.contentType === 'gallery') {
+    featuredImageId = galleryImageIds.shift();
+  }
+  payloadJson.galleryImageIds = galleryImageIds.slice(0, 19);
+
+  const videoAssetId = payloadJson.videoAssetId || null;
+  const documentAssetId = payloadJson.documentAssetId || null;
+  payloadJson.videoAssetId = videoAssetId;
+  payloadJson.documentAssetId = documentAssetId;
+  payloadJson.documentNote = String(payloadJson.documentNote || '').slice(0, 500);
+
   if (payloadJson.videoUrl) {
     const embed = allowlistedEmbed(payloadJson.videoUrl);
-    if (payloadJson.videoUrl && !embed) throw fail(422, 'INVALID_VIDEO', 'Only YouTube or Vimeo URLs are allowed.');
-    payloadJson.videoUrl = embed;
+    if (!embed && !videoAssetId) {
+      throw fail(422, 'INVALID_VIDEO', 'Only YouTube or Vimeo URLs are allowed, or upload an MP4/WebM file.');
+    }
+    payloadJson.videoUrl = embed || '';
+  } else {
+    payloadJson.videoUrl = '';
   }
 
   let content;
@@ -113,7 +153,11 @@ async function saveDraft(admin, payload, existingId) {
     if (!content) throw fail(404, 'NOT_FOUND', 'Content was not found.');
     if (!canEdit(admin, content)) throw fail(403, 'FORBIDDEN', 'You cannot edit this content.');
     if (content.status === 'trashed') throw fail(409, 'TRASHED', 'Restore this item before editing.');
-    if (Number(payload.rowVersion) !== Number(content.rowVersion)) {
+    if (
+      payload.rowVersion !== undefined &&
+      payload.rowVersion !== null &&
+      Number(payload.rowVersion) !== Number(content.rowVersion)
+    ) {
       throw fail(409, 'VERSION_CONFLICT', 'This content was updated by someone else. Reload and try again.');
     }
     if (slug !== content.slug && content.status === 'published') {
@@ -124,7 +168,7 @@ async function saveDraft(admin, payload, existingId) {
       slug,
       contentType: payload.contentType,
       categoryId: payload.categoryId,
-      featuredImageId: payload.featuredImageId,
+      featuredImageId,
       isFeatured: payload.isFeatured,
       featuredOrder: payload.featuredOrder,
       homepageVisible: payload.homepageVisible,
@@ -144,7 +188,7 @@ async function saveDraft(admin, payload, existingId) {
       categoryId: payload.categoryId,
       authorId: admin.id,
       status: 'draft',
-      featuredImageId: payload.featuredImageId,
+      featuredImageId,
       isFeatured: payload.isFeatured,
       featuredOrder: payload.featuredOrder,
       homepageVisible: payload.homepageVisible,
@@ -155,9 +199,20 @@ async function saveDraft(admin, payload, existingId) {
     content = await contentRepository.findById(id);
   }
 
-  if (payload.featuredImageId) {
-    await mediaRepository.setVisibility(payload.featuredImageId, 'public');
+  const mediaLinks = [];
+  if (featuredImageId) {
+    mediaLinks.push({ assetId: featuredImageId, usageType: 'cover', sortOrder: 0 });
   }
+  galleryImageIds.forEach((assetId, index) => {
+    mediaLinks.push({ assetId, usageType: 'gallery', sortOrder: index + 1 });
+  });
+  if (videoAssetId) {
+    mediaLinks.push({ assetId: videoAssetId, usageType: 'video', sortOrder: 0 });
+  }
+  if (documentAssetId) {
+    mediaLinks.push({ assetId: documentAssetId, usageType: 'document', sortOrder: 0 });
+  }
+  await contentRepository.replaceContentMedia(content.id, mediaLinks);
 
   const revision = await contentRepository.createRevision({
     contentId: content.id,
@@ -184,6 +239,7 @@ async function saveDraft(admin, payload, existingId) {
 async function transition(admin, id, nextStatus, action, extra = {}) {
   const content = await contentRepository.findById(id);
   if (!content) throw fail(404, 'NOT_FOUND', 'Content was not found.');
+  const republish = content.status === 'published' && nextStatus === 'published';
   const allowed = TRANSITIONS[content.status] || [];
   if (!allowed.includes(nextStatus)) {
     throw fail(409, 'INVALID_TRANSITION', `Cannot move from ${content.status} to ${nextStatus}.`);
@@ -214,32 +270,44 @@ async function transition(admin, id, nextStatus, action, extra = {}) {
     const revisionId = content.draftRevisionId || content.publishedRevisionId;
     if (!revisionId) throw fail(422, 'NO_REVISION', 'Save a draft before publishing.');
     await contentRepository.setRevisions(content.id, { publishedRevisionId: revisionId });
-    if (content.featuredImageId) await mediaRepository.setVisibility(content.featuredImageId, 'public');
+    const attachments = await contentRepository.listContentMedia(content.id);
+    const assetIds = [
+      content.featuredImageId,
+      ...attachments.map((item) => item.assetId),
+    ].filter(Boolean);
+    for (const assetId of [...new Set(assetIds)]) {
+      await mediaRepository.setVisibility(assetId, 'public');
+    }
   }
   if (['unpublished', 'archived', 'trashed'].includes(nextStatus) && content.isFeatured) {
     await execute('UPDATE aairi_contents SET is_featured = 0 WHERE id = ?', [content.id]);
   }
-  await contentRepository.setStatus(content.id, {
-    status: nextStatus,
-    publishedAt: nextStatus === 'published' ? new Date() : nextStatus === 'unpublished' ? content.publishedAt : null,
-    scheduledAt: nextStatus === 'scheduled' ? extra.scheduledAt || content.scheduledAt : null,
-    deletedAt: nextStatus === 'trashed' ? new Date() : null,
-  });
+  if (republish) {
+    await execute('UPDATE aairi_contents SET row_version = row_version + 1 WHERE id = ?', [content.id]);
+  } else {
+    await contentRepository.setStatus(content.id, {
+      status: nextStatus,
+      publishedAt: nextStatus === 'published' ? new Date() : nextStatus === 'unpublished' ? content.publishedAt : null,
+      scheduledAt: nextStatus === 'scheduled' ? extra.scheduledAt || content.scheduledAt : null,
+      deletedAt: nextStatus === 'trashed' ? new Date() : null,
+    });
+  }
+  const historyAction = republish ? 'republish' : action;
   await contentRepository.addHistory({
     contentId: content.id,
     previousStatus: content.status,
     newStatus: nextStatus,
     revisionId: content.draftRevisionId,
     actorId: admin.id,
-    action,
+    action: historyAction,
     reason: extra.reason,
   });
   await adminAuditRepository.create({
     actorId: admin.id,
-    action: `content.${action}`,
+    action: `content.${historyAction}`,
     resourceType: 'aairi_content',
     resourceId: content.id,
-    summary: { from: content.status, to: nextStatus },
+    summary: { from: content.status, to: nextStatus, republish },
   });
   return contentRepository.findById(content.id);
 }
@@ -309,7 +377,8 @@ async function loadPreview(token) {
   const revision = content.draftRevisionId
     ? await contentRepository.getRevision(content.draftRevisionId)
     : null;
-  return { ...decorate(content, revision), tags: await contentRepository.listTags(content.id), preview: true };
+  const decorated = await publicDecorate({ ...content, status: 'published', publishedRevisionId: content.draftRevisionId || content.publishedRevisionId });
+  return { ...(decorated || decorate(content, revision)), tags: await contentRepository.listTags(content.id), preview: true };
 }
 
 async function publicBySlug(slug) {
@@ -359,7 +428,7 @@ async function publishDue() {
 
 async function uploadMedia(admin, file, meta = {}) {
   if (!(admin.permissions || []).includes('media.upload')) throw fail(403, 'FORBIDDEN', 'You cannot upload media.');
-  const visibility = meta.visibility === 'private' ? 'private' : 'public';
+  const visibility = meta.visibility === 'public' ? 'public' : 'private';
   const stored = await storageService.putObject({
     buffer: file.buffer,
     originalName: file.originalname,
@@ -378,6 +447,11 @@ async function uploadMedia(admin, file, meta = {}) {
     visibility,
     uploadedBy: admin.id,
   });
+  try {
+    await mediaRepository.saveBlob(id, file.buffer);
+  } catch (err) {
+    console.error('CMS media blob persist failed:', err.message);
+  }
   await adminAuditRepository.create({
     actorId: admin.id,
     action: 'media.upload',

@@ -25,7 +25,7 @@ function mapContent(row) {
     status: row.status,
     publishedRevisionId: row.published_revision_id,
     draftRevisionId: row.draft_revision_id,
-    featuredImageId: row.featured_image_id,
+    featuredImageId: row.featured_image_id ? Number(row.featured_image_id) : null,
     featuredImageUrl: row.featured_image_url || null,
     featuredImageAlt: row.featured_image_alt || null,
     isFeatured: Boolean(row.is_featured),
@@ -35,7 +35,7 @@ function mapContent(row) {
     programmeCycle: row.programme_cycle,
     publishedAt: row.published_at,
     scheduledAt: row.scheduled_at,
-    rowVersion: row.row_version,
+    rowVersion: Number(row.row_version),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     deletedAt: row.deleted_at,
@@ -86,7 +86,7 @@ async function createContent(data) {
 }
 
 async function updateContent(id, data) {
-  await execute(
+  const [result] = await execute(
     `UPDATE aairi_contents SET
        title = ?, slug = ?, content_type = ?, category_id = ?, featured_image_id = ?,
        is_featured = ?, featured_order = ?, homepage_visible = ?, search_visible = ?,
@@ -108,6 +108,12 @@ async function updateContent(id, data) {
       data.rowVersion,
     ]
   );
+  if (!result.affectedRows) {
+    const error = new Error('This content was updated by someone else. Reload and try again.');
+    error.statusCode = 409;
+    error.code = 'VERSION_CONFLICT';
+    throw error;
+  }
 }
 
 async function setRevisions(id, { draftRevisionId, publishedRevisionId }) {
@@ -153,7 +159,7 @@ async function slugExists(slug, excludeId) {
   return Boolean(rows[0]);
 }
 
-async function listAdmin({ status, type, categoryId, authorId, search, page, pageSize, trashOnly }) {
+async function listAdmin({ status, type, categoryId, authorId, search, page, pageSize, trashOnly, sortBy, sortOrder }) {
   const limit = Math.min(Math.max(Number(pageSize) || 20, 1), 100);
   const offset = (Math.max(Number(page) || 1, 1) - 1) * limit;
   const where = [];
@@ -184,15 +190,22 @@ async function listAdmin({ status, type, categoryId, authorId, search, page, pag
   }
   const whereSql = `WHERE ${where.join(' AND ')}`;
   const [countRows] = await execute(`SELECT COUNT(*) AS total FROM aairi_contents c ${whereSql}`, params);
+  const sortMap = { updated_at: 'c.updated_at', title: 'c.title', status: 'c.status', created_at: 'c.created_at' };
+  const sortCol = sortMap[String(sortBy || '')] || 'c.updated_at';
+  const direction = String(sortOrder || 'desc').toLowerCase() === 'asc' ? 'ASC' : 'DESC';
   const [rows] = await execute(
-    `${SELECT_BASE} ${whereSql} ORDER BY c.updated_at DESC LIMIT ${limit} OFFSET ${offset}`,
+    `${SELECT_BASE} ${whereSql} ORDER BY ${sortCol} ${direction} LIMIT ${limit} OFFSET ${offset}`,
     params
   );
+  const total = Number(countRows[0].total);
   return {
     items: rows.map(mapContent),
-    total: Number(countRows[0].total),
+    total,
+    totalRecords: total,
     page: Math.max(Number(page) || 1, 1),
+    currentPage: Math.max(Number(page) || 1, 1),
     pageSize: limit,
+    totalPages: Math.max(1, Math.ceil(total / limit) || 1),
   };
 }
 
@@ -390,6 +403,50 @@ async function addHistory(entry) {
   );
 }
 
+async function replaceContentMedia(contentId, items) {
+  await execute('DELETE FROM aairi_content_media WHERE content_id = ?', [contentId]);
+  for (const item of items || []) {
+    await execute(
+      `INSERT INTO aairi_content_media (content_id, asset_id, usage_type, sort_order, caption, alt_text)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [
+        contentId,
+        item.assetId,
+        item.usageType,
+        item.sortOrder || 0,
+        item.caption || null,
+        item.altText || null,
+      ]
+    );
+  }
+}
+
+async function listContentMedia(contentId) {
+  const [rows] = await execute(
+    `SELECT m.id, m.content_id, m.asset_id, m.usage_type, m.sort_order, m.caption, m.alt_text,
+            a.original_filename, a.mime_type, a.visibility, a.storage_key, a.storage_provider
+     FROM aairi_content_media m
+     JOIN aairi_media_assets a ON a.id = m.asset_id
+     WHERE m.content_id = ?
+     ORDER BY m.sort_order ASC, m.id ASC`,
+    [contentId]
+  );
+  return rows.map((row) => ({
+    id: row.id,
+    contentId: row.content_id,
+    assetId: row.asset_id,
+    usageType: row.usage_type,
+    sortOrder: row.sort_order,
+    caption: row.caption,
+    altText: row.alt_text,
+    originalFilename: row.original_filename,
+    mimeType: row.mime_type,
+    visibility: row.visibility,
+    storageKey: row.storage_key,
+    storageProvider: row.storage_provider,
+  }));
+}
+
 async function countAssetUsage(assetId) {
   const [rows] = await execute(
     `SELECT
@@ -422,4 +479,6 @@ module.exports = {
   findRedirect,
   addHistory,
   countAssetUsage,
+  replaceContentMedia,
+  listContentMedia,
 };

@@ -91,7 +91,38 @@ async function setVisibility(id, visibility) {
   await execute('UPDATE aairi_media_assets SET visibility = ? WHERE id = ?', [visibility, id]);
 }
 
+async function saveBlob(id, buffer) {
+  if (!buffer) return;
+  await execute(
+    `INSERT INTO aairi_media_blobs (asset_id, data) VALUES (?, ?)
+     ON DUPLICATE KEY UPDATE data = VALUES(data)`,
+    [id, buffer]
+  );
+}
+
+async function getBlob(id) {
+  const [rows] = await execute('SELECT data FROM aairi_media_blobs WHERE asset_id = ? LIMIT 1', [id]);
+  return rows[0]?.data || null;
+}
+
+async function isUsedByPublishedContent(id) {
+  const [rows] = await execute(
+    `SELECT 1 AS ok
+     FROM aairi_content_media m
+     JOIN aairi_contents c ON c.id = m.content_id
+     WHERE m.asset_id = ? AND c.status = 'published'
+     UNION
+     SELECT 1 AS ok
+     FROM aairi_contents c
+     WHERE c.featured_image_id = ? AND c.status = 'published'
+     LIMIT 1`,
+    [id, id]
+  );
+  return Boolean(rows[0]);
+}
+
 async function remove(id) {
+  await execute('DELETE FROM aairi_media_blobs WHERE asset_id = ?', [id]);
   await execute('DELETE FROM aairi_media_assets WHERE id = ?', [id]);
 }
 
@@ -102,5 +133,8 @@ module.exports = {
   list,
   update,
   setVisibility,
+  saveBlob,
+  getBlob,
+  isUsedByPublishedContent,
   remove,
 };

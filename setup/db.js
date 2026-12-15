@@ -37,10 +37,15 @@ async function initDB() {
   return activePool;
 }
 
-async function isDbConnected() {
+async function isDbConnected(timeoutMs = 3000) {
   try {
     const activePool = getPool();
-    await activePool.execute('SELECT 1');
+    await Promise.race([
+      activePool.execute('SELECT 1'),
+      new Promise((_, reject) => {
+        setTimeout(() => reject(new Error('DB_PING_TIMEOUT')), timeoutMs);
+      }),
+    ]);
     return true;
   } catch {
     return false;

@@ -81,7 +81,7 @@ Shared Express REST API for **Adesewa Concept Ltd (ACL)** (`aclwebsite`) and **A
 
 ## API Endpoints (`/api/v1`)
 
-- `GET /api/v1/health` — MySQL connectivity check (`SELECT 1`)
+- `GET /api/v1/health` — Application + MySQL readiness. HTTP 200 `{ status: "ready", database: "connected", mail: { configured, verified } }` only when `SELECT 1` succeeds (3s timeout, `Cache-Control: no-store`). SMTP status is informational and never includes credentials. HTTP 503 `DB_UNAVAILABLE` otherwise.
 - `POST /api/v1/acl/contact` — ACL contact inquiry (`ACL-INQ-YYYY-XXXXX`)
 - `POST /api/v1/acl/aairi-eoi` — ACL AAIRI expression of interest (`ACL-EOI-YYYY-XXXXX`)
 - `POST /api/v1/contact` — AAIRI contact enquiry (`ENQ-YYYY-XXXXX`)
@@ -126,6 +126,21 @@ If migrating an existing MongoDB deployment:
 6. Do not set `PORT` on Render — the platform provides it.
 7. Add your live frontend origins to `ALLOWED_ORIGINS` (public site + admin Netlify URL).
 8. After the first deploy, if the Aiven database is empty, set `ADMIN_BOOTSTRAP_EMAIL` and `ADMIN_BOOTSTRAP_PASSWORD`, then run `npm run admin:bootstrap` from a one-off shell, or SSH/start command once.
+9. Staff notification email (Nodemailer, STARTTLS on port 587). Leave SMTP unset and submissions still save; logs report `not_configured`. Set these on Render when the mailbox is ready:
+
+```
+SMTP_HOST=
+SMTP_PORT=587
+SMTP_USER=
+SMTP_PASS=
+MAIL_FROM=ibeere@aairi.africa
+MAIL_NOTIFY_TO=ibeere@aairi.africa
+MAIL_NOTIFY_ENQUIRIES_AAIRI=ibeere@aairi.africa
+MAIL_NOTIFY_ENQUIRIES_ACL=ibeere@aairi.africa
+MAIL_NOTIFY_APPLICATIONS=ibeere@aairi.africa
+MAIL_NOTIFY_PAYMENTS=ibeere@aairi.africa
+AAIRI_ADMIN_URL=https://admin.aairi.africa
+```
 
 Health check: `GET /api/v1/health`
 

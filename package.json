@@ -14,6 +14,7 @@
     "db:migrate:mongo": "node scripts/migrateMongoToMysql.js",
     "db:verify": "node scripts/verifyMigration.js",
     "admin:bootstrap": "node scripts/bootstrapAdmin.js",
+    "db:seed:plans": "node scripts/seedProgrammePlans.js",
     "test": "node --test tests/unit/*.test.js tests/integration/*.test.js"
   },
   "dependencies": {

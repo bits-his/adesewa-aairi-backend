@@ -17,6 +17,7 @@ router.get('/invoices/:token', paymentController.getInvoice);
 router.post('/flutterwave/initialize', formRateLimiter, paymentController.initFlutterwave);
 router.post('/flutterwave/verify', formRateLimiter, paymentController.verifyFlutterwave);
 router.post('/bank-transfer/initialize', formRateLimiter, paymentController.initBankTransfer);
+router.post('/bank-transfer/sent', formRateLimiter, paymentController.markBankSent);
 router.post(
   '/bank-transfer/submit',
   formRateLimiter,

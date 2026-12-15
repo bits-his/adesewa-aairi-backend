@@ -1,12 +1,13 @@
 const { z } = require('zod');
 const paymentService = require('../services/payments/paymentService');
+const idempotency = require('../services/idempotencyService');
 const { sendSuccess, sendError } = require('../utils/response');
 
 const tokenParam = (req) => req.headers['x-invoice-token'] || req.query.token || req.body?.token;
 
 async function plans(req, res, next) {
   try {
-    return sendSuccess(res, 200, { plans: await paymentService.listPublishedPlans() });
+    return sendSuccess(res, 200, await paymentService.listPublishedPlans());
   } catch (err) {
     return next(err);
   }
@@ -31,8 +32,14 @@ async function getInvoice(req, res, next) {
 
 async function initFlutterwave(req, res, next) {
   try {
+    const started = await idempotency.begin('payments.flutterwave.initialize', req);
+    if (started.replay) {
+      return res.status(started.replay.statusCode).json(started.replay.body);
+    }
     const result = await paymentService.initializeFlutterwave(tokenParam(req));
-    return sendSuccess(res, 201, result);
+    const body = { success: true, data: result, requestId: res.locals.requestId };
+    await idempotency.store('payments.flutterwave.initialize', started.keyHash, 201, body);
+    return res.status(201).json(body);
   } catch (err) {
     return next(err);
   }
@@ -56,8 +63,30 @@ async function verifyFlutterwave(req, res, next) {
 
 async function initBankTransfer(req, res, next) {
   try {
+    const started = await idempotency.begin('payments.bank.initialize', req);
+    if (started.replay) {
+      return res.status(started.replay.statusCode).json(started.replay.body);
+    }
     const result = await paymentService.initializeBankTransfer(tokenParam(req));
-    return sendSuccess(res, 201, result);
+    const body = { success: true, data: result, requestId: res.locals.requestId };
+    await idempotency.store('payments.bank.initialize', started.keyHash, 201, body);
+    return res.status(201).json(body);
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function markBankSent(req, res, next) {
+  try {
+    const parsed = z
+      .object({
+        token: z.string().min(20),
+        reference: z.string().min(8),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) return sendError(res, 422, 'VALIDATION_ERROR', 'token and reference are required.');
+    const result = await paymentService.markBankTransferSent(parsed.data.token, parsed.data.reference);
+    return sendSuccess(res, 200, result);
   } catch (err) {
     return next(err);
   }
@@ -69,10 +98,10 @@ async function submitBankTransfer(req, res, next) {
       .object({
         token: z.string().min(20),
         reference: z.string().min(8),
-        senderAccountName: z.string().min(2).max(180),
-        sendingBank: z.string().min(2).max(180),
-        sendingCountry: z.string().min(2).max(100),
-        transferDate: z.string().min(8),
+        senderAccountName: z.string().max(180).optional(),
+        sendingBank: z.string().max(180).optional(),
+        sendingCountry: z.string().max(100).optional(),
+        transferDate: z.string().optional(),
         declaredAmount: z.coerce.number().positive(),
         declaredCurrency: z.string().length(3),
         bankTransactionReference: z.string().max(120).optional(),
@@ -114,6 +143,7 @@ module.exports = {
   initFlutterwave,
   verifyFlutterwave,
   initBankTransfer,
+  markBankSent,
   submitBankTransfer,
   status,
   receipt,

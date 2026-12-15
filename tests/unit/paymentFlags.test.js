@@ -1,22 +1,26 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const env = require('../../setup/env');
-const paymentService = require('../../services/payments/paymentService');
 const flutterwaveService = require('../../services/payments/flutterwaveService');
+const {
+  normalizeFlutterwaveSecret,
+  flutterwaveKeyKind,
+  resolveFlutterwaveSecret,
+} = require('../../services/payments/flutterwaveKeys');
 const { generateFinanceReference } = require('../../utils/codeGenerator');
 
-test('invoice access is refused when PAYMENTS_ENABLED is false', async () => {
-  const original = env.payments.enabled;
-  env.payments.enabled = false;
-  try {
-    await paymentService.getInvoiceForToken('a'.repeat(64));
-    assert.fail('expected PAYMENTS_DISABLED');
-  } catch (err) {
-    assert.equal(err.code, 'PAYMENTS_DISABLED');
-    assert.equal(err.statusCode, 503);
-  } finally {
-    env.payments.enabled = original;
-  }
+test('Flutterwave public keys are rejected and secret keys are accepted', () => {
+  assert.equal(flutterwaveKeyKind('FLWPUBK_TEST-abc'), 'public');
+  assert.equal(flutterwaveKeyKind('FLWSECK_TEST-abc-X'), 'secret');
+  assert.equal(normalizeFlutterwaveSecret('  Bearer FLWSECK_TEST-abc-X  '), 'FLWSECK_TEST-abc-X');
+  const publicKey = resolveFlutterwaveSecret({ FLUTTERWAVE_SECRET_KEY: 'FLWPUBK-live-key' });
+  assert.equal(publicKey.usable, false);
+  assert.equal(publicKey.kind, 'public');
+  const secret = resolveFlutterwaveSecret({
+    FLW_SECRET_KEY: '"FLWSECK-abcdefghijklmnopqrstuvwxyz-X"',
+  });
+  assert.equal(secret.usable, true);
+  assert.equal(secret.kind, 'secret');
 });
 
 test('Flutterwave v3 webhook hash is compared as the secret, not a computed HMAC', () => {

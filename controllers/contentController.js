@@ -1,8 +1,20 @@
 const contentService = require('../services/content/contentService');
 const mediaRepository = require('../repositories/mediaRepository');
+const contentRepository = require('../repositories/contentRepository');
 const storageService = require('../services/content/storageService');
 const { sendSuccess, sendError } = require('../utils/response');
 const env = require('../setup/env');
+
+function mapGallery(attachments) {
+  return (attachments || [])
+    .filter((item) => item.usageType === 'gallery')
+    .map((item) => ({
+      id: item.assetId,
+      url: `/api/v1/cms-assets/${item.assetId}`,
+      alt: item.altText || item.originalFilename,
+      caption: item.caption || item.altText || '',
+    }));
+}
 
 function mapPublicItem(item) {
   return {
@@ -19,7 +31,18 @@ function mapPublicItem(item) {
     coverUrl: item.coverUrl || (item.featuredImageId ? `/api/v1/cms-assets/${item.featuredImageId}` : null),
     readingTimeMinutes: item.readingTimeMinutes,
     payload: item.payload || {},
+    gallery: item.gallery || [],
+    videoAssetUrl: item.videoAssetUrl || null,
+    documentAsset: item.documentAsset || null,
   };
+}
+
+async function decorateListItem(item) {
+  const mapped = mapPublicItem(item);
+  if (item.contentType === 'gallery' && !mapped.gallery.length) {
+    mapped.gallery = mapGallery(await contentRepository.listContentMedia(item.id));
+  }
+  return mapped;
 }
 
 async function list(req, res, next) {
@@ -35,7 +58,7 @@ async function list(req, res, next) {
     });
     return sendSuccess(res, 200, {
       ...data,
-      items: data.items.map(mapPublicItem),
+      items: await Promise.all(data.items.map(decorateListItem)),
     });
   } catch (err) {
     return next(err);
@@ -105,18 +128,28 @@ async function asset(req, res, next) {
   try {
     const media = await mediaRepository.findById(Number(req.params.id));
     if (!media) return sendError(res, 404, 'NOT_FOUND', 'Asset was not found.');
-    if (media.visibility !== 'public' && !req.admin) {
+    const publishedUse = media.visibility !== 'public' ? await mediaRepository.isUsedByPublishedContent(media.id) : true;
+    if (media.visibility !== 'public' && !publishedUse && !req.admin) {
       return sendError(res, 404, 'NOT_FOUND', 'Asset was not found.');
     }
-    if (media.storageProvider === 'local') {
-      const buffer = await storageService.readLocal(media.storageKey);
-      res.setHeader('Content-Type', media.mimeType);
-      res.setHeader('Cache-Control', media.visibility === 'public' ? 'public, max-age=86400' : 'private, no-store');
-      return res.send(buffer);
+    const remoteUrl = storageService.publicUrlFor(media);
+    if (
+      remoteUrl &&
+      (media.storageProvider === 's3' || media.storageProvider === 'r2') &&
+      (remoteUrl.startsWith('http://') || remoteUrl.startsWith('https://'))
+    ) {
+      return res.redirect(remoteUrl);
     }
-    const url = storageService.publicUrlFor(media);
-    if (!url) return sendError(res, 404, 'NOT_FOUND', 'Asset was not found.');
-    return res.redirect(url);
+    const buffer = await storageService.readStored(media);
+    res.removeHeader('Content-Security-Policy');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    res.setHeader('Content-Type', media.mimeType || 'application/octet-stream');
+    res.setHeader('Cache-Control', media.visibility === 'public' ? 'public, max-age=86400' : 'private, no-store');
+    if (!String(media.mimeType || '').startsWith('image/')) {
+      const safeName = String(media.originalFilename || 'download').replace(/["\r\n]/g, '');
+      res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(safeName)}"`);
+    }
+    return res.send(buffer);
   } catch (err) {
     if (err.statusCode) return sendError(res, err.statusCode, err.code, err.message);
     return next(err);
