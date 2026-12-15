@@ -1,3 +1,4 @@
+const path = require('path');
 const express = require('express');
 const helmet = require('helmet');
 const cookieParser = require('cookie-parser');
@@ -10,8 +11,14 @@ const { flutterwaveWebhook } = require('./controllers/webhookController');
 const apiRoutes = require('./routes');
 const { startScheduledPublisher, stopScheduledPublisher } = require('./jobs/publishScheduledContent');
 const { runMigrations } = require('./database/migrate');
+const {
+  ensureCoverDir,
+  ensureLessonMediaDir,
+} = require('./services/lms/uploadService');
 
 env.validateAuthEnv();
+ensureCoverDir();
+ensureLessonMediaDir();
 
 const app = express();
 
@@ -27,6 +34,21 @@ app.post(
 app.use(express.json({ limit: '1mb' }));
 app.use(cookieParser());
 
+app.use(
+  '/uploads',
+  express.static(path.resolve(__dirname, 'uploads'), {
+    fallthrough: true,
+    maxAge: '7d',
+    // Enable byte-range requests so video players can buffer/seek.
+    acceptRanges: true,
+    setHeaders(res, filePath) {
+      if (/\.(mp4|webm|mov)$/i.test(filePath)) {
+        res.setHeader('Accept-Ranges', 'bytes');
+        res.setHeader('Cache-Control', 'public, max-age=604800');
+      }
+    },
+  })
+);
 app.use('/api/v1', apiRoutes);
 
 app.use(notFoundHandler);

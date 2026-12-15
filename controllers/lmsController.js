@@ -3,10 +3,32 @@ const lmsCohortRepository = require('../repositories/lmsCohortRepository');
 const lmsEnrolmentRepository = require('../repositories/lmsEnrolmentRepository');
 const lmsTimetableRepository = require('../repositories/lmsTimetableRepository');
 const lmsCourseRepository = require('../repositories/lmsCourseRepository');
+const {
+  publicCoverUrl,
+  publicLessonMediaUrl,
+} = require('../services/lms/uploadService');
 const { sendSuccess, sendError } = require('../utils/response');
 
 function newId(prefix) {
   return `${prefix}-${crypto.randomBytes(4).toString('hex')}`;
+}
+
+async function ensureCourseEditable(courseId, res) {
+  const lock = await lmsCourseRepository.getCourseLockState(courseId);
+  if (!lock) {
+    sendError(res, 404, 'NOT_FOUND', 'Course not found.');
+    return false;
+  }
+  if (lock.published) {
+    sendError(
+      res,
+      409,
+      'COURSE_LOCKED',
+      'This course is published and locked. Unpublish it before making changes.'
+    );
+    return false;
+  }
+  return true;
 }
 
 async function bootstrap(req, res, next) {
@@ -256,6 +278,38 @@ async function listCourses(req, res, next) {
   }
 }
 
+async function uploadCourseCover(req, res, next) {
+  try {
+    if (!req.file) {
+      return sendError(res, 400, 'MISSING_FILE', 'Cover image file is required.');
+    }
+    return sendSuccess(res, 201, {
+      url: publicCoverUrl(req.file.filename),
+      fileName: req.file.originalname,
+      mimeType: req.file.mimetype,
+      size: req.file.size,
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function uploadLessonMedia(req, res, next) {
+  try {
+    if (!req.file) {
+      return sendError(res, 400, 'MISSING_FILE', 'Lesson media file is required.');
+    }
+    return sendSuccess(res, 201, {
+      url: publicLessonMediaUrl(req.file.filename),
+      fileName: req.file.originalname,
+      mimeType: req.file.mimetype,
+      size: req.file.size,
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
 async function createCourse(req, res, next) {
   try {
     const body = req.validatedBody;
@@ -269,6 +323,7 @@ async function createCourse(req, res, next) {
 
 async function patchCourse(req, res, next) {
   try {
+    if (!(await ensureCourseEditable(req.params.id, res))) return;
     const course = await lmsCourseRepository.updateCourse(req.params.id, req.validatedBody);
     if (!course) return sendError(res, 404, 'NOT_FOUND', 'Course not found.');
     return sendSuccess(res, 200, { course });
@@ -290,6 +345,7 @@ async function publishCourse(req, res, next) {
 
 async function putCourseCohorts(req, res, next) {
   try {
+    if (!(await ensureCourseEditable(req.params.id, res))) return;
     const { cohortIds } = req.validatedBody;
     const course = await lmsCourseRepository.setCourseCohorts(req.params.id, cohortIds);
     if (!course) return sendError(res, 404, 'NOT_FOUND', 'Course not found.');
@@ -301,6 +357,7 @@ async function putCourseCohorts(req, res, next) {
 
 async function addCourseModule(req, res, next) {
   try {
+    if (!(await ensureCourseEditable(req.params.id, res))) return;
     const body = req.validatedBody;
     const modId = body.id || newId(`${req.params.id}-m`);
     const course = await lmsCourseRepository.addModule(req.params.id, { ...body, id: modId });
@@ -311,16 +368,106 @@ async function addCourseModule(req, res, next) {
   }
 }
 
+async function updateCourseModule(req, res, next) {
+  try {
+    if (!(await ensureCourseEditable(req.params.courseId, res))) return;
+    const course = await lmsCourseRepository.updateModule(
+      req.params.courseId,
+      req.params.moduleId,
+      req.validatedBody
+    );
+    if (!course) return sendError(res, 404, 'NOT_FOUND', 'Module not found.');
+    return sendSuccess(res, 200, { course });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function deleteCourseModule(req, res, next) {
+  try {
+    if (!(await ensureCourseEditable(req.params.courseId, res))) return;
+    const course = await lmsCourseRepository.deleteModule(
+      req.params.courseId,
+      req.params.moduleId
+    );
+    if (!course) return sendError(res, 404, 'NOT_FOUND', 'Module not found.');
+    return sendSuccess(res, 200, { course });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function reorderCourseModules(req, res, next) {
+  try {
+    if (!(await ensureCourseEditable(req.params.courseId, res))) return;
+    const { moduleIds } = req.validatedBody;
+    const course = await lmsCourseRepository.reorderModules(
+      req.params.courseId,
+      moduleIds
+    );
+    if (!course) return sendError(res, 404, 'NOT_FOUND', 'Module order invalid.');
+    return sendSuccess(res, 200, { course });
+  } catch (err) {
+    return next(err);
+  }
+}
+
 async function addCourseLesson(req, res, next) {
   try {
+    if (!(await ensureCourseEditable(req.params.courseId, res))) return;
     const body = req.validatedBody;
-    const lessonId = body.id || newId(`${req.params.id}-l`);
+    const lessonId = body.id || newId(`${req.params.courseId}-l`);
     const course = await lmsCourseRepository.addLesson(req.params.courseId, req.params.moduleId, {
       ...body,
       id: lessonId,
     });
     if (!course) return sendError(res, 404, 'NOT_FOUND', 'Course not found.');
     return sendSuccess(res, 201, { course });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function updateCourseLesson(req, res, next) {
+  try {
+    if (!(await ensureCourseEditable(req.params.courseId, res))) return;
+    const course = await lmsCourseRepository.updateLesson(
+      req.params.courseId,
+      req.params.lessonId,
+      req.validatedBody
+    );
+    if (!course) return sendError(res, 404, 'NOT_FOUND', 'Lesson not found.');
+    return sendSuccess(res, 200, { course });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function deleteCourseLesson(req, res, next) {
+  try {
+    if (!(await ensureCourseEditable(req.params.courseId, res))) return;
+    const course = await lmsCourseRepository.deleteLesson(
+      req.params.courseId,
+      req.params.lessonId
+    );
+    if (!course) return sendError(res, 404, 'NOT_FOUND', 'Lesson not found.');
+    return sendSuccess(res, 200, { course });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function reorderCourseLessons(req, res, next) {
+  try {
+    if (!(await ensureCourseEditable(req.params.courseId, res))) return;
+    const { lessonIds } = req.validatedBody;
+    const course = await lmsCourseRepository.reorderModuleLessons(
+      req.params.courseId,
+      req.params.moduleId,
+      lessonIds
+    );
+    if (!course) return sendError(res, 404, 'NOT_FOUND', 'Module not found.');
+    return sendSuccess(res, 200, { course });
   } catch (err) {
     return next(err);
   }
@@ -364,11 +511,19 @@ module.exports = {
   createTimetableSlot,
   deleteTimetableSlot,
   listCourses,
+  uploadCourseCover,
+  uploadLessonMedia,
   createCourse,
   patchCourse,
   publishCourse,
   putCourseCohorts,
   addCourseModule,
+  updateCourseModule,
+  deleteCourseModule,
+  reorderCourseModules,
   addCourseLesson,
+  updateCourseLesson,
+  deleteCourseLesson,
+  reorderCourseLessons,
   completeLesson,
 };

@@ -20,7 +20,9 @@ function lesson(cid, mid, lid, title, type, duration, description, sortOrder, ex
           ? 'Download and review the reading pack. Highlight sections relevant to your market.'
           : type === 'quiz'
             ? 'Complete the short knowledge check to unlock the next module.'
-            : 'Use these templates and checklists as you prepare your submission.',
+            : type === 'assignment'
+              ? 'Read the brief, prepare your evidence, and submit before the due date.'
+              : 'Use these templates and checklists as you prepare your submission.',
     resourceUrl: '#',
     sortOrder,
     ...extra,
@@ -93,6 +95,54 @@ function buildCourses() {
         ]),
         mkMod('crs-2', 'm3', 'Market entry planning', 'Choose and plan your first export corridor.', 2, [
           lesson('crs-2', 'm3', 'l7', 'Corridor selection workshop', 'video', '28 min', 'Facilitator-led selection of priority markets.', 0),
+          lesson(
+            'crs-2',
+            'm3',
+            'l8',
+            'Export readiness checklist',
+            'assignment',
+            '45 min',
+            'Submit your completed export readiness checklist for facilitator review.',
+            1,
+            {
+              assignment: {
+                dueAt: '2027-02-10',
+                maxScore: 100,
+                brief:
+                  'Complete the export readiness checklist for your primary product line, including compliance, packaging, and logistics notes.',
+                allowFileUpload: true,
+                instructions:
+                  'Answer every question. Upload your completed checklist as supporting evidence.',
+                questions: [
+                  {
+                    id: 'aq-2-1',
+                    prompt: 'Which product line are you assessing for export readiness?',
+                    type: 'short_text',
+                    required: true,
+                  },
+                  {
+                    id: 'aq-2-2',
+                    prompt:
+                      'List your top three readiness gaps (compliance, packaging, or logistics).',
+                    type: 'long_text',
+                    required: true,
+                  },
+                  {
+                    id: 'aq-2-3',
+                    prompt: 'What is your next concrete action in the next 30 days?',
+                    type: 'short_text',
+                    required: true,
+                  },
+                  {
+                    id: 'aq-2-4',
+                    prompt: 'Upload your completed export readiness checklist.',
+                    type: 'file',
+                    required: true,
+                  },
+                ],
+              },
+            }
+          ),
         ]),
       ],
     },
@@ -118,6 +168,53 @@ function buildCourses() {
         mkMod('crs-3', 'm2', 'Applying the opportunity', 'Map products to preferential pathways.', 1, [
           lesson('crs-3', 'm2', 'l4', 'Product–market mapping session', 'video', '24 min', 'Live mapping of participant products to corridors.', 0),
           lesson('crs-3', 'm2', 'l5', 'Opportunity worksheet', 'resource', '18 min', 'Template to capture your top three trade opportunities.', 1),
+          lesson(
+            'crs-3',
+            'm2',
+            'l6',
+            'Market access brief — North America',
+            'assignment',
+            '90 min',
+            'Prepare and submit a market access brief for facilitator marking.',
+            2,
+            {
+              assignment: {
+                dueAt: '2027-02-14',
+                maxScore: 100,
+                brief:
+                  'Prepare a 2–3 page market access brief covering demand signals, channels, and regulatory considerations for North America.',
+                allowFileUpload: true,
+                instructions: 'Answer each prompt, then attach your full brief PDF/DOCX.',
+                questions: [
+                  {
+                    id: 'aq-3-1',
+                    prompt: 'Which North American segment are you targeting first, and why?',
+                    type: 'long_text',
+                    required: true,
+                  },
+                  {
+                    id: 'aq-3-2',
+                    prompt: 'Name two demand signals that support this corridor.',
+                    type: 'long_text',
+                    required: true,
+                  },
+                  {
+                    id: 'aq-3-3',
+                    prompt:
+                      'What regulatory or standards risk is most important for your product?',
+                    type: 'short_text',
+                    required: true,
+                  },
+                  {
+                    id: 'aq-3-4',
+                    prompt: 'Upload your market access brief (PDF or Word).',
+                    type: 'file',
+                    required: true,
+                  },
+                ],
+              },
+            }
+          ),
         ]),
       ],
     },
@@ -142,6 +239,52 @@ function buildCourses() {
         mkMod('crs-4', 'm2', 'Rehearsal & feedback', 'Practice delivery with facilitator coaching.', 1, [
           lesson('crs-4', 'm2', 'l3', 'Pitch clinic recording', 'video', '35 min', 'Watch clinic feedback from Cohort 1 peers.', 0),
           lesson('crs-4', 'm2', 'l4', 'Self-assessment rubric', 'document', '15 min', 'Score your draft against the investment rubric.', 1),
+          lesson(
+            'crs-4',
+            'm2',
+            'l5',
+            'Draft investor pitch deck',
+            'assignment',
+            '120 min',
+            'Submit your investor pitch deck for facilitator scoring and feedback.',
+            2,
+            {
+              assignment: {
+                dueAt: '2027-02-21',
+                maxScore: 100,
+                brief:
+                  'Submit a 10–12 slide investor pitch deck covering problem, solution, market, traction, and ask.',
+                allowFileUpload: true,
+                instructions: 'Answer the reflection questions and upload your deck.',
+                questions: [
+                  {
+                    id: 'aq-4-1',
+                    prompt: 'In one sentence, what problem does your venture solve?',
+                    type: 'short_text',
+                    required: true,
+                  },
+                  {
+                    id: 'aq-4-2',
+                    prompt: 'What traction evidence will you lead with in the deck?',
+                    type: 'long_text',
+                    required: true,
+                  },
+                  {
+                    id: 'aq-4-3',
+                    prompt: 'What open questions do you want facilitator feedback on?',
+                    type: 'long_text',
+                    required: false,
+                  },
+                  {
+                    id: 'aq-4-4',
+                    prompt: 'Upload your 10–12 slide investor pitch deck.',
+                    type: 'file',
+                    required: true,
+                  },
+                ],
+              },
+            }
+          ),
         ]),
       ],
     },
