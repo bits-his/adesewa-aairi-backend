@@ -87,6 +87,12 @@ function mapLesson(row, completed = false) {
   if (row.quiz_json) {
     lesson.quiz = typeof row.quiz_json === 'string' ? JSON.parse(row.quiz_json) : row.quiz_json;
   }
+  if (row.assignment_json) {
+    lesson.assignment =
+      typeof row.assignment_json === 'string'
+        ? JSON.parse(row.assignment_json)
+        : row.assignment_json;
+  }
   return lesson;
 }
 
@@ -100,13 +106,20 @@ function assembleCourse(courseRow, modules, lessonsByModule, cohortIds, progress
   const { forAdmin = false } = options;
   const courseModules = modules
     .filter((m) => m.course_id === courseRow.id)
-    .sort((a, b) => a.sort_order - b.sort_order)
+    .sort(
+      (a, b) =>
+        a.sort_order - b.sort_order || String(a.id).localeCompare(String(b.id))
+    )
     .map((mod) => ({
       id: mod.id,
       title: mod.title,
       summary: mod.summary,
       lessons: (lessonsByModule.get(mod.id) || [])
-        .sort((a, b) => a.sort_order - b.sort_order)
+        .sort(
+          (a, b) =>
+            a.sort_order - b.sort_order ||
+            String(a.id).localeCompare(String(b.id))
+        )
         .map((les) => mapLesson(les, Boolean(progressMap.get(les.id)))),
     }));
 

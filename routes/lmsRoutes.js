@@ -5,12 +5,41 @@ const { lmsAuthenticate, lmsRequireRole } = require('../middleware/lmsAuthentica
 const lmsAuthController = require('../controllers/lmsAuthController');
 const lmsController = require('../controllers/lmsController');
 const lmsDemoController = require('../controllers/lmsDemoController');
+const {
+  courseCoverUpload,
+  lessonMediaUpload,
+} = require('../services/lms/uploadService');
+const { sendError } = require('../utils/response');
 
 const router = express.Router();
 
 const admin = lmsRequireRole('admin');
 const staff = lmsRequireRole('admin', 'mentor');
 const learner = lmsRequireRole('admin', 'participant');
+
+function handleCourseCoverUpload(req, res, next) {
+  courseCoverUpload(req, res, (err) => {
+    if (!err) return next();
+    const status = err.status || (err.code === 'LIMIT_FILE_SIZE' ? 413 : 400);
+    const message =
+      err.code === 'LIMIT_FILE_SIZE'
+        ? 'Cover image must be 5MB or smaller.'
+        : err.message || 'Cover upload failed.';
+    return sendError(res, status, err.code || 'UPLOAD_FAILED', message);
+  });
+}
+
+function handleLessonMediaUpload(req, res, next) {
+  lessonMediaUpload(req, res, (err) => {
+    if (!err) return next();
+    const status = err.status || (err.code === 'LIMIT_FILE_SIZE' ? 413 : 400);
+    const message =
+      err.code === 'LIMIT_FILE_SIZE'
+        ? 'Lesson file must be 200MB or smaller.'
+        : err.message || 'Lesson media upload failed.';
+    return sendError(res, status, err.code || 'UPLOAD_FAILED', message);
+  });
+}
 
 const loginSchema = z.object({
   email: z.string().trim().email(),
@@ -138,12 +167,26 @@ router.post('/timetable', lmsAuthenticate, admin, validateBody(z.object({
 router.delete('/timetable/:id', lmsAuthenticate, admin, lmsController.deleteTimetableSlot);
 
 router.get('/courses', lmsAuthenticate, lmsController.listCourses);
+router.post(
+  '/uploads/course-cover',
+  lmsAuthenticate,
+  admin,
+  handleCourseCoverUpload,
+  lmsController.uploadCourseCover
+);
+router.post(
+  '/uploads/lesson-media',
+  lmsAuthenticate,
+  admin,
+  handleLessonMediaUpload,
+  lmsController.uploadLessonMedia
+);
 router.post('/courses', lmsAuthenticate, admin, validateBody(z.object({
   id: z.string().optional(),
   title: z.string().min(1),
   shortTitle: z.string().min(1),
   description: z.string().optional(),
-  coverImage: z.string().optional(),
+  coverImage: z.string().max(512).optional(),
   facilitator: z.string().optional(),
   facilitatorTitle: z.string().optional(),
   duration: z.string().optional(),
@@ -154,7 +197,7 @@ router.patch('/courses/:id', lmsAuthenticate, admin, validateBody(z.object({
   title: z.string().optional(),
   shortTitle: z.string().optional(),
   description: z.string().optional(),
-  coverImage: z.string().optional(),
+  coverImage: z.string().max(512).optional(),
   facilitator: z.string().optional(),
   facilitatorTitle: z.string().optional(),
   duration: z.string().optional(),
@@ -172,18 +215,91 @@ router.post('/courses/:id/modules', lmsAuthenticate, admin, validateBody(z.objec
   summary: z.string().optional(),
   sortOrder: z.number().int().optional(),
 })), lmsController.addCourseModule);
-router.post('/courses/:courseId/modules/:moduleId/lessons', lmsAuthenticate, admin, validateBody(z.object({
+router.patch(
+  '/courses/:courseId/modules/:moduleId',
+  lmsAuthenticate,
+  admin,
+  validateBody(z.object({
+    title: z.string().min(1).optional(),
+    summary: z.string().optional(),
+  })),
+  lmsController.updateCourseModule
+);
+router.delete(
+  '/courses/:courseId/modules/:moduleId',
+  lmsAuthenticate,
+  admin,
+  lmsController.deleteCourseModule
+);
+router.put(
+  '/courses/:courseId/modules/order',
+  lmsAuthenticate,
+  admin,
+  validateBody(z.object({
+    moduleIds: z.array(z.string()).min(1),
+  })),
+  lmsController.reorderCourseModules
+);
+const assignmentBody = z.object({
+  dueAt: z.string().min(1),
+  maxScore: z.number().min(1).max(100).optional().default(100),
+  brief: z.string().min(1),
+  allowFileUpload: z.boolean().optional().default(true),
+  instructions: z.string().optional(),
+  questions: z.array(z.object({
+    id: z.string().min(1),
+    prompt: z.string().min(1),
+    type: z.enum(['short_text', 'long_text', 'file']),
+    required: z.boolean().optional().default(true),
+  })).min(1),
+});
+
+const lessonBody = z.object({
   id: z.string().optional(),
   title: z.string().min(1),
-  type: z.enum(['video', 'document', 'resource', 'quiz']),
+  type: z.enum(['video', 'document', 'resource', 'quiz', 'assignment']),
   duration: z.string().optional(),
   description: z.string().optional(),
   content: z.string().optional(),
   resourceUrl: z.string().optional(),
-  media: z.record(z.unknown()).optional(),
-  quiz: z.record(z.unknown()).optional(),
+  media: z.record(z.unknown()).optional().nullable(),
+  quiz: z.record(z.unknown()).optional().nullable(),
+  assignment: assignmentBody.optional().nullable(),
+  moduleId: z.string().optional(),
   sortOrder: z.number().int().optional(),
-})), lmsController.addCourseLesson);
+});
+
+router.post(
+  '/courses/:courseId/modules/:moduleId/lessons',
+  lmsAuthenticate,
+  admin,
+  validateBody(lessonBody),
+  lmsController.addCourseLesson
+);
+router.patch(
+  '/courses/:courseId/lessons/:lessonId',
+  lmsAuthenticate,
+  admin,
+  validateBody(lessonBody.partial().extend({
+    title: z.string().min(1).optional(),
+  })),
+  lmsController.updateCourseLesson
+);
+router.delete(
+  '/courses/:courseId/lessons/:lessonId',
+  lmsAuthenticate,
+  admin,
+  lmsController.deleteCourseLesson
+);
+router.put(
+  '/courses/:courseId/modules/:moduleId/lessons/order',
+  lmsAuthenticate,
+  admin,
+  validateBody(z.object({
+    lessonIds: z.array(z.string()).min(1),
+  })),
+  lmsController.reorderCourseLessons
+);
 router.post('/courses/:courseId/lessons/:lessonId/complete', lmsAuthenticate, learner, validateBody(z.object({
   completed: z.boolean().optional().default(true),
 })), lmsController.completeLesson);
