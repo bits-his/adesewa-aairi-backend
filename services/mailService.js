@@ -130,7 +130,7 @@ async function verifyOnStartup() {
   try {
     await transporter().verify();
     lastVerify.verified = true;
-    console.log('[mail] SMTP connection verified.');
+    console.log('[mail] SMTP connection verified for outbound notifications.');
   } catch (err) {
     lastVerify.verified = false;
     console.error('[mail] SMTP connection failed:', err.message);
