@@ -5,6 +5,7 @@ const aairiSponsorshipRepository = require('../../repositories/aairiSponsorshipR
 const paymentRepos = require('../../repositories/paymentRepositories');
 const adminAuditRepository = require('../../repositories/admin/adminAuditRepository');
 const mailService = require('../../services/mailService');
+const env = require('../../setup/env');
 const { mapNotifications, findLatestNotification, retryNotification } = require('../../services/enquiryNotifyService');
 const { sendSuccess, sendError } = require('../../utils/response');
 const { sendCsv } = require('../../utils/csv');
@@ -191,7 +192,7 @@ async function replyEnquiry(req, res, next) {
           to: item.email,
           subject,
           text: body,
-          replyTo: req.admin?.email,
+          replyTo: env.mail.from || req.admin?.email,
         });
         delivery = 'sent';
       } catch (err) {
