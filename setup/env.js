@@ -87,6 +87,10 @@ const env = {
     notifyApplications: process.env.MAIL_NOTIFY_APPLICATIONS || process.env.MAIL_NOTIFY_TO || 'ibeere@aairi.africa',
     notifyPayments: process.env.MAIL_NOTIFY_PAYMENTS || process.env.MAIL_NOTIFY_TO || 'ibeere@aairi.africa',
     adminUrl: (process.env.AAIRI_ADMIN_URL || 'http://localhost:5175').replace(/\/+$/, ''),
+    lmsUrl: (process.env.LMS_PUBLIC_URL || process.env.AAIRI_PUBLIC_URL || 'https://www.aairi.africa').replace(
+      /\/+$/,
+      ''
+    ),
   },
   jwtAccessSecret: process.env.JWT_ACCESS_SECRET || '',
   cookieDomain: process.env.COOKIE_DOMAIN || '',

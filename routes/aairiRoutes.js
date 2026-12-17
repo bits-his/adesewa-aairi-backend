@@ -116,15 +116,19 @@ const applicationSchema = z
       customersOther: z.string().trim().max(180).optional().or(z.literal('')),
       customerCountEstimate: z.string().trim().min(1).max(40),
       generatingIncome: z.enum(['Yes', 'No', 'N/A']),
-      annualRevenueBand: z.enum([
-        'Under $10,000',
-        '$10,000 – $50,000',
-        '$50,000 – $100,000',
-        '$100,000 – $500,000',
-        'Over $500,000',
-        'Prefer not to say',
-        'N/A (no revenue yet)',
-      ]),
+      annualRevenueBand: z.string().trim().min(1).max(120),
+      annualRevenueAmount: z.string().trim().max(40).optional().or(z.literal('')),
+      revenueCurrency: z
+        .string()
+        .trim()
+        .toUpperCase()
+        .regex(/^[A-Z]{3}$/, 'Select a 3-letter currency.'),
+      preferredPaymentCurrency: z
+        .string()
+        .trim()
+        .toUpperCase()
+        .regex(/^[A-Z]{3}$/, 'Select a 3-letter currency.'),
+      revenuePreferNotToSay: z.boolean().optional(),
       seekingInvestment: z.enum(['Yes', 'Not currently seeking investment', 'N/A']),
       investmentUses: z.array(z.string().trim()).min(1),
       investmentUseOther: z.string().trim().max(180).optional().or(z.literal('')),
@@ -233,6 +237,17 @@ const applicationSchema = z
         code: z.ZodIssueCode.custom,
         message: 'Please specify the other customer group.',
         path: ['businessInfo', 'customersOther'],
+      });
+    }
+    if (
+      data.businessInfo.generatingIncome === 'Yes' &&
+      !data.businessInfo.revenuePreferNotToSay &&
+      !String(data.businessInfo.annualRevenueAmount || '').trim()
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Enter last year’s revenue in your selected currency.',
+        path: ['businessInfo', 'annualRevenueAmount'],
       });
     }
     if (data.businessInfo.investmentUses.includes('Other') && !data.businessInfo.investmentUseOther?.trim()) {

@@ -257,7 +257,7 @@ async function createInvoice(data) {
 async function findInvoiceById(id) {
   const [rows] = await execute(
     `SELECT i.*, a.reference_number AS application_reference, a.applicant_email, a.enterprise_name,
-            f.name AS fee_name
+            a.payload AS application_payload, f.name AS fee_name
      FROM aairi_invoices i
      INNER JOIN aairi_applications a ON a.id = i.application_id
      INNER JOIN aairi_fee_configurations f ON f.id = i.fee_id

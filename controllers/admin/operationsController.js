@@ -6,7 +6,13 @@ const paymentRepos = require('../../repositories/paymentRepositories');
 const adminAuditRepository = require('../../repositories/admin/adminAuditRepository');
 const mailService = require('../../services/mailService');
 const env = require('../../setup/env');
-const { mapNotifications, findLatestNotification, retryNotification } = require('../../services/enquiryNotifyService');
+const {
+  mapNotifications,
+  findLatestNotification,
+  retryNotification,
+  notifyApplicantStatus,
+} = require('../../services/enquiryNotifyService');
+const { maybeIssueProgrammeAccess } = require('../../services/applicationAccessService');
 const { sendSuccess, sendError } = require('../../utils/response');
 const { sendCsv } = require('../../utils/csv');
 
@@ -109,6 +115,19 @@ async function updateApplicationStatus(req, res, next) {
       requestId: req.requestId,
       summary: { from: current.status, to: status, reference: current.referenceNumber },
     });
+    if (current.status !== status) {
+      const payload = item.payload || {};
+      const applicantName = payload.personalInfo?.fullName || item.applicantEmail;
+      void notifyApplicantStatus({
+        to: item.applicantEmail,
+        applicantName,
+        reference: item.referenceNumber,
+        status,
+      }).catch((err) => console.error('[mail] applicant status failed:', err.message));
+      void maybeIssueProgrammeAccess(item).catch((err) =>
+        console.error('[lms] programme access failed:', err.message)
+      );
+    }
     return sendSuccess(res, 200, { item });
   } catch (err) {
     return next(err);

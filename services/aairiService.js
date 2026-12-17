@@ -5,8 +5,9 @@ const aairiApplicationRepository = require('../repositories/aairiApplicationRepo
 const paymentRepos = require('../repositories/paymentRepositories');
 const paymentService = require('./payments/paymentService');
 const { createWithUniqueReference } = require('./referenceService');
+const { allocateApplicationReference } = require('./sequenceService');
 const { hashIp } = require('../utils/codeGenerator');
-const { notifyStaff, notifyApplication } = require('./enquiryNotifyService');
+const { notifyStaff, notifyApplication, notifyApplicantReceived } = require('./enquiryNotifyService');
 
 async function createAairiContactEnquiry(data, clientIp) {
   const ipHash = hashIp(clientIp);
@@ -153,20 +154,17 @@ async function createApplication(payload) {
     throw err;
   }
 
-  const created = await createWithUniqueReference({
-    prefix: 'AAIRI',
-    insertFn: (referenceNumber) =>
-      aairiApplicationRepository.create({
-        referenceNumber,
-        applicantEmail: payload.personalInfo.email,
-        enterpriseName: payload.businessInfo.enterpriseName,
-        countryOfOperation: payload.personalInfo.country,
-        primaryValueChain: payload.businessInfo.productsOrServices.slice(0, 150),
-        capitalNeededUsd: 0,
-        selectedFeeId: selectedFee?.id || null,
-        payload,
-        status: 'received',
-      }),
+  const referenceNumber = await allocateApplicationReference();
+  const created = await aairiApplicationRepository.create({
+    referenceNumber,
+    applicantEmail: payload.personalInfo.email,
+    enterpriseName: payload.businessInfo.enterpriseName,
+    countryOfOperation: payload.personalInfo.country,
+    primaryValueChain: payload.businessInfo.productsOrServices.slice(0, 150),
+    capitalNeededUsd: 0,
+    selectedFeeId: selectedFee?.id || null,
+    payload,
+    status: 'received',
   });
 
   let checkout = null;
@@ -184,6 +182,14 @@ async function createApplication(payload) {
     status: created.status || 'received',
     paymentStatus: checkout ? 'unpaid' : 'unpaid',
     submittedAt: created.createdAt,
+  });
+  await notifyApplicantReceived({
+    to: payload.personalInfo.email,
+    applicantName,
+    reference: created.referenceNumber,
+    organisationName: payload.businessInfo?.enterpriseName || created.enterpriseName,
+    programme: selectedFee?.name ? `AAIRI Call for Applications — ${selectedFee.name}` : 'AAIRI Call for Applications',
+    checkoutPath: checkout?.checkoutPath || null,
   });
 
   return {

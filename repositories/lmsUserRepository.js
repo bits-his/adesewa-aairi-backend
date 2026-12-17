@@ -48,6 +48,14 @@ async function create({ id, email, passwordHash, fullName, role, title, organiza
   return findById(id);
 }
 
+async function updatePasswordHash(id, passwordHash) {
+  await execute('UPDATE lms_users SET password_hash = ? WHERE id = ?', [passwordHash, id]);
+}
+
+async function updateRole(id, role) {
+  await execute('UPDATE lms_users SET role = ? WHERE id = ?', [role, id]);
+}
+
 async function upsertSeed(row) {
   await execute(
     `INSERT INTO lms_users (id, email, password_hash, full_name, role, title, organization, avatar_url, status)
@@ -77,5 +85,7 @@ module.exports = {
   findById,
   findByEmail,
   create,
+  updatePasswordHash,
+  updateRole,
   upsertSeed,
 };

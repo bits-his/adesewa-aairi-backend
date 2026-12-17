@@ -9,7 +9,7 @@ const applicationRepository = require('../../repositories/aairiApplicationReposi
 const repos = require('../../repositories/paymentRepositories');
 const adminAuditRepository = require('../../repositories/admin/adminAuditRepository');
 const flutterwaveService = require('./flutterwaveService');
-const { notifyPayment } = require('../enquiryNotifyService');
+const { notifyPayment, notifyApplicantPaid } = require('../enquiryNotifyService');
 
 const BANK_PROOF_WINDOW_MS = 30 * 60 * 1000;
 
@@ -55,8 +55,26 @@ function uploadRoot() {
   return env.payments.uploadDir || path.join(__dirname, '../../uploads/payment-proofs');
 }
 
+function applicationPayloadFromInvoice(invoice) {
+  let payload = invoice.application_payload || invoice.payload || {};
+  if (typeof payload === 'string') {
+    try {
+      payload = JSON.parse(payload);
+    } catch {
+      payload = {};
+    }
+  }
+  return payload;
+}
+
+function preferredPaymentCurrencyFromInvoice(invoice) {
+  const payload = applicationPayloadFromInvoice(invoice);
+  const business = payload.businessInfo || {};
+  return business.preferredPaymentCurrency || business.revenueCurrency || null;
+}
+
 function publicInvoice(invoice, extra = {}) {
-  const payload = invoice.payload || {};
+  const payload = applicationPayloadFromInvoice(invoice);
   const fullName = payload.personalInfo?.fullName || invoice.applicant_email;
   return {
     invoiceNumber: invoice.invoice_number,
@@ -64,6 +82,7 @@ function publicInvoice(invoice, extra = {}) {
     amountDue: invoice.amount_due,
     amountPaid: invoice.amount_paid,
     currency: invoice.currency,
+    preferredPaymentCurrency: preferredPaymentCurrencyFromInvoice(invoice),
     description: invoice.description,
     dueAt: invoice.due_at,
     issuedAt: invoice.issued_at,
@@ -303,7 +322,10 @@ async function initializeFlutterwave(token) {
       email: invoice.applicant_email,
       name: invoice.enterprise_name,
     },
-    meta: { invoiceNumber: invoice.invoice_number },
+    meta: {
+      invoiceNumber: invoice.invoice_number,
+      preferredPaymentCurrency: preferredPaymentCurrencyFromInvoice(invoice),
+    },
   });
 
   await repos.updateAttempt(attempt.id, { checkout_url: checkout.link, status: 'pending' });
@@ -375,6 +397,25 @@ async function settleVerifiedAttempt(attempt, verifiedAmount, verifiedCurrency, 
         'Payment status': 'Paid',
       },
     });
+    const application = await applicationRepository.findByReference(invoice.application_reference);
+    const payload = application?.payload || {};
+    const applicantName = payload.personalInfo?.fullName || invoice.applicant_email;
+    const accepted =
+      application && (application.status === 'approved' || application.status === 'shortlisted');
+    void notifyApplicantPaid({
+      to: invoice.applicant_email,
+      applicantName,
+      reference: invoice.application_reference,
+      amount: verifiedAmount,
+      currency: verifiedCurrency,
+      accepted,
+    }).catch((err) => console.error('[mail] applicant paid failed:', err.message));
+    if (application) {
+      const { maybeIssueProgrammeAccess } = require('../applicationAccessService');
+      void maybeIssueProgrammeAccess(application).catch((err) =>
+        console.error('[lms] programme access failed:', err.message)
+      );
+    }
   }
   return result;
 }

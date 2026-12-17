@@ -151,6 +151,110 @@ function paymentStatusLabel(status) {
   return map[status] || status || 'Unpaid';
 }
 
+function publicSite() {
+  return String(env.payments.publicSiteUrl || 'https://www.aairi.africa').replace(/\/+$/, '');
+}
+
+function lmsLoginUrl() {
+  return `${String(env.mail.lmsUrl || publicSite()).replace(/\/+$/, '')}`;
+}
+
+async function notifyApplicantReceived({
+  to,
+  applicantName,
+  reference,
+  organisationName,
+  programme,
+  checkoutPath,
+}) {
+  const payUrl = checkoutPath ? `${publicSite()}${checkoutPath.startsWith('/') ? '' : '/'}${checkoutPath}` : '';
+  return dispatch({
+    organisation: 'aairi',
+    eventType: `applicant_received:${reference}`,
+    reference,
+    to,
+    subject: `AAIRI application received — ${reference}`,
+    heading: 'We have received your application',
+    intro: `Thank you, ${applicantName || 'applicant'}. Your place in the application queue is recorded against the number below. 001 is the first complete application in this sequence.`,
+    fields: {
+      'Application number': reference,
+      Organisation: organisationName,
+      Programme: programme || 'AAIRI Call for Applications',
+      'Next step': payUrl ? 'Complete payment using the link in this email.' : 'Our team will review your application.',
+    },
+    footerHtml: payUrl
+      ? `Please keep this number. You will need it for payment, status checks, and programme login once you are accepted and paid.<br /><br /><a href="${payUrl}">Pay your selected plan</a>`
+      : 'Please keep this number. You will need it for status checks and programme login once you are accepted and paid.',
+  });
+}
+
+async function notifyApplicantStatus({ to, applicantName, reference, status }) {
+  const accepted = status === 'approved' || status === 'shortlisted';
+  const rejected = status === 'not_selected';
+  const subject = accepted
+    ? `AAIRI application accepted — ${reference}`
+    : rejected
+      ? `AAIRI application update — ${reference}`
+      : `AAIRI application update — ${reference}`;
+  const intro = accepted
+    ? `Congratulations, ${applicantName || 'applicant'}. Application ${reference} has been accepted. Programme login details are sent after payment is confirmed.`
+    : rejected
+      ? `Thank you for applying. Application ${reference} was not selected on this round.`
+      : `Application ${reference} is now ${applicationStatusLabel(status)}.`;
+  return dispatch({
+    organisation: 'aairi',
+    eventType: `applicant_status:${status}:${reference}`,
+    reference,
+    to,
+    subject,
+    heading: accepted ? 'Your application has been accepted' : 'Application status update',
+    intro,
+    fields: {
+      'Application number': reference,
+      'Application status': applicationStatusLabel(status),
+    },
+  });
+}
+
+async function notifyApplicantPaid({ to, applicantName, reference, amount, currency, accepted }) {
+  return dispatch({
+    organisation: 'aairi',
+    eventType: `applicant_paid:${reference}`,
+    reference,
+    to,
+    subject: `AAIRI payment received — ${reference}`,
+    heading: 'We have received your payment',
+    intro: accepted
+      ? `Thank you, ${applicantName || 'applicant'}. Payment for ${reference} is confirmed. Your unique login ID and password follow in a separate email.`
+      : `Thank you, ${applicantName || 'applicant'}. Payment for ${reference} is confirmed. Login details will be sent when your application is accepted.`,
+    fields: {
+      'Application number': reference,
+      Amount: amount != null ? `${currency || ''} ${amount}`.trim() : '',
+    },
+  });
+}
+
+async function notifyApplicantAccess({ to, applicantName, reference, loginId, password }) {
+  return dispatch({
+    organisation: 'aairi',
+    eventType: `applicant_access:${reference}`,
+    reference,
+    to,
+    subject: `AAIRI programme login — ${reference}`,
+    heading: 'Your unique ID and password',
+    intro: `Welcome, ${applicantName || 'participant'}. You are accepted and paid. Use these details to sign in to the AAIRI Learning Hub.`,
+    fields: {
+      'Application number': reference,
+      'Login ID': loginId,
+      Email: to,
+      Password: password,
+      'Learning Hub': lmsLoginUrl(),
+    },
+    footerHtml:
+      'Change this password after your first sign-in. Keep the application number — it is your early-bird order (001 is first).',
+  });
+}
+
 async function notifyApplication({
   reference,
   applicantName,
@@ -305,9 +409,14 @@ async function retryNotification({ eventType, reference }) {
 }
 
 module.exports = {
+  alreadySent,
   notifyTo,
   notifyStaff,
   notifyApplication,
+  notifyApplicantReceived,
+  notifyApplicantStatus,
+  notifyApplicantPaid,
+  notifyApplicantAccess,
   notifyPayment,
   recipientFor,
   applicationStatusLabel,
